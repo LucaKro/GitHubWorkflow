@@ -82,7 +82,8 @@ class UpstreamProposal(WorkflowStep):
     The open pull request of a branch of the owner's fork opened on the repository the
     fork was forked from, or onto a branch of another fork of it, ready for review,
     with the same title and a copy of its description; the fork's pull request then
-    links to the new one and is labelled :attr:`UpstreamLabel.OPENED_UPSTREAM`.
+    links to the new one, is labelled :attr:`UpstreamLabel.OPENED_UPSTREAM`, and its
+    description ends with the command line copying it there.
 
     :raises PersonOnlyCommandError: If a Claude Code session runs it.
     :raises ForeignRepositoryError: If the repository is somebody else's.
@@ -157,6 +158,12 @@ class UpstreamProposal(WorkflowStep):
             ).markdown,
         )
         self.fork.add_comment(local.number, self.compose_link_comment(opened.url))
+        self.fork.set_description(
+            local.number,
+            UpstreamSuggestion.append_updating_command(
+                local.body or "", self.repository, self.branch
+            ),
+        )
         self.fork.create_missing_labels([UpstreamLabel.OPENED_UPSTREAM])
         self.fork.replace_labels(
             local.number,
@@ -510,16 +517,7 @@ class UpstreamUpdateSuggestion(PersonCommandSuggestion):
         )
         if linked is None:
             return None
-        words = RunnableCommand.UPSTREAM.words_naming(
-            ArgumentName.REPOSITORY,
-            ArgumentName.BRANCH,
-            CommandOption.UPDATE,
-            values={
-                ArgumentName.REPOSITORY: self.fork_repository.full_name,
-                ArgumentName.BRANCH: branch,
-            },
-        )
-        command = " ".join([Launcher.COMMAND, *words])
+        command = UpstreamSuggestion.updating_command(self.fork_repository, branch)
         return (
             f"#{number} is open upstream as {linked}; when this change matters to its "
             f"reviewers there, give the person this command, theirs alone: {command}"
@@ -649,7 +647,8 @@ class UpstreamSuggestion(DescriptionEnding):
     The command line opening a fork's pull request upstream, ending its description for
     the person to copy: onto the upstream's default branch for a pull request onto the
     fork's, onto another fork's branch for one onto its mirror; nothing otherwise, or on
-    a repository that is no fork.
+    a repository that is no fork. A pull request open upstream ends with the command
+    line copying its description there instead.
     """
 
     fork_details: ForkDetails
@@ -672,10 +671,18 @@ class UpstreamSuggestion(DescriptionEnding):
     The other forks' branches work branches were started from.
     """
 
-    def append_once(self, body: str, branch: BranchName, base: BranchName) -> str:
+    def append_once(
+        self,
+        body: str,
+        branch: BranchName,
+        base: BranchName,
+        labels: Sequence[str] = (),
+    ) -> str:
         upstream = self.fork_details.upstream()
         if upstream is None:
             return body
+        if UpstreamLabel.OPENED_UPSTREAM in labels:
+            return self.append_updating_command(body, self.repository, branch)
         other_base = self.other_fork_bases.read(branch)
         if other_base is not None and base == OtherForkBases.mirror_name(other_base):
             target, onto = other_base.repository, other_base
@@ -687,6 +694,42 @@ class UpstreamSuggestion(DescriptionEnding):
             f"open this pull request on {target}",
             self.opening_command(self.repository, branch, onto),
         ).append_once(body)
+
+    @classmethod
+    def append_updating_command(
+        cls, body: str, repository: Repository, branch: BranchName
+    ) -> str:
+        """
+        :param body: The description of a fork's pull request open upstream, which may
+            end with a command line already.
+        :param repository: The owner's fork.
+        :param branch: The pull request's branch.
+        :return: The description, ending once with the command line copying it to the
+            pull request open upstream, in place of any other.
+        """
+        return PersonCommandEnding(
+            "copy this description to the pull request open upstream",
+            cls.updating_command(repository, branch),
+        ).append_once(PersonCommandEnding.remove_command_endings(body))
+
+    @staticmethod
+    def updating_command(repository: Repository, branch: BranchName) -> str:
+        """
+        :param repository: The owner's fork.
+        :param branch: Its branch, whose pull request is open upstream.
+        :return: The command line copying the pull request's description and title to
+            the one open upstream, as the person runs it on their own machine.
+        """
+        words = RunnableCommand.UPSTREAM.words_naming(
+            ArgumentName.REPOSITORY,
+            ArgumentName.BRANCH,
+            CommandOption.UPDATE,
+            values={
+                ArgumentName.REPOSITORY: repository.full_name,
+                ArgumentName.BRANCH: branch,
+            },
+        )
+        return " ".join([Launcher.COMMAND, *words])
 
     @staticmethod
     def opening_command(

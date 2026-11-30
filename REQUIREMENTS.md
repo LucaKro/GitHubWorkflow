@@ -187,8 +187,10 @@ them:
   workflow that posts it as `github-actions[bot]` and removes it from the queue. A post
   whose category the repository lacks, or that GitHub does not create, stays queued and
   the run fails.
-- Where the repository has Discussions turned off, `idea file` refuses and queues
-  nothing.
+- `idea comment` comments on a discussion by its number, the same way, so an idea can
+  link to what was filed after it.
+- Where the repository has Discussions turned off, `idea file` and `idea comment`
+  refuse and queue nothing.
 
 ## Tagged comments
 
@@ -445,6 +447,10 @@ Everything else written to GitHub needs me to ask for it.
   committed as me, never a rebase or a force. That includes the bottom pull request of
   a stack, which targets the default branch; a branch higher in a stack takes in the
   one below with `sync --on`, or is left to GitHub's *Rebase stack*.
+- A work branch that GitHub's copy has moved away from, each with commits the other
+  lacks - someone else pushed to it - takes in GitHub's copy with `sync --github`, a
+  merge in the same way. Where GitHub's copy was rewritten instead, as a rebase does,
+  both `sync` and `sync --github` refuse and leave it to me.
 - A merge that conflicts is left in progress, its files named. The session resolves
   them and finishes it with `sync --continue <files>`, which refuses while a conflict
   is still marked or a file still conflicts, and takes a file deleted as resolved by

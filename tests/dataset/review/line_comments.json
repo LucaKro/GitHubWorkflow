@@ -1,0 +1,4 @@
+[
+  {"path": "src/module.py", "line": 12, "body": "Name it for what it holds."},
+  {"path": "src/module.py", "start_line": 3, "line": 5, "side": "LEFT", "body": "Why was this removed?"}
+]

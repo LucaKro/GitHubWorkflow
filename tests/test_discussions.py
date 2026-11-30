@@ -40,7 +40,9 @@ from github_workflow.discussions import (
     DiscussionPostKind,
     DiscussionSessionLog,
     DiscussionTitle,
+    IdeaCommenting,
     IdeaFiling,
+    NumberedDiscussionComment,
 )
 from github_workflow.exceptions import DiscussionsDisabledError
 from github_workflow.locations import NotesFile, WorkflowTemplate
@@ -168,6 +170,7 @@ def run_posting_workflow(
     tmp_path: Path,
     refused_title: str = "",
     discussions: DiscussionDataset = DiscussionDataset.NO_DISCUSSIONS,
+    unknown_number: int | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], str]:
     """
     Run the posting workflow's script as a push of the notes branch runs it: in a
@@ -179,6 +182,7 @@ def run_posting_workflow(
     :param tmp_path: Where the stand-in ``gh`` records its calls.
     :param refused_title: The title of a post GitHub refuses to create.
     :param discussions: GitHub's answer listing a category's discussions.
+    :param unknown_number: The number of a discussion GitHub does not have, if any.
     :return: The finished script, and the stand-in's record of its calls.
     """
     runner = repositories.clone(url, "actions-runner").git
@@ -194,6 +198,7 @@ def run_posting_workflow(
             str(NotesFile.CREATE_QUERY.value),
             str(NotesFile.FIND_QUERY.value),
             str(NotesFile.COMMENT_QUERY.value),
+            str(NotesFile.NUMBER_QUERY.value),
             Repository(settings.owner, RepositoriesByOwner.repository_name).full_name,
             settings.notes_branch,
             str(NotesFile.COMMIT_SCRIPT.value),
@@ -208,6 +213,7 @@ def run_posting_workflow(
             "GH_CATEGORIES": str(DiscussionDataset.CATEGORIES.value),
             "GH_REFUSED_TITLE": refused_title,
             "GH_DISCUSSIONS": str(discussions.value),
+            "GH_UNKNOWN_NUMBER": "" if unknown_number is None else str(unknown_number),
         },
     )
     return finished, calls.read_text()
@@ -325,6 +331,62 @@ def test_ideas_are_queued_in_the_order_they_were_filed(
     ]
 
 
+# %% commenting on a discussion
+
+
+def test_a_comment_is_queued_for_the_discussion_numbered(
+    github: ReplayedApi,  # noqa: F811
+    repositories: RepositoriesByOwner,
+    owned_url: str,
+    settings: WorkflowSettings,
+    tmp_path: Path,
+) -> None:
+    github.answers[("GET", root_path(settings))] = answer_branch_deletion_setting(
+        HTTPStatus.OK, True
+    )
+    checkout = repositories.clone(owned_url, "session")
+    body = tmp_path / "comment.md"
+    body.write_text("The plan is filed as #117.")
+
+    run(
+        github_workflow.__name__,
+        checkout,
+        WorkflowCommand.IDEA,
+        IdeaSubcommand.COMMENT,
+        "116",
+        "--body-file",
+        str(body),
+    )
+
+    notes = NotesBranch.from_settings(
+        OwnedRemotes.read(checkout.git, settings).chosen, settings
+    )
+    assert queued_posts(notes) == [
+        {
+            DiscussionPostKey.KIND: DiscussionPostKind.NUMBERED_COMMENT,
+            DiscussionPostKey.NUMBER: 116,
+            DiscussionPostKey.BODY: body.read_text(),
+        }
+    ]
+
+
+def test_a_comment_is_not_queued_where_discussions_are_off(
+    repositories: RepositoriesByOwner, owned_url: str, settings: WorkflowSettings
+) -> None:
+    notes = clone_notes_branch(repositories, owned_url, settings)
+    commenting = IdeaCommenting(
+        DiscussionsSetTo(False),
+        DiscussionPosting(notes),
+        Repository(settings.owner, RepositoriesByOwner.repository_name),
+        NumberedDiscussionComment(116, "A comment."),
+    )
+
+    with pytest.raises(DiscussionsDisabledError):
+        commenting.run()
+
+    assert not notes.fetch()
+
+
 # %% the posting workflow
 
 
@@ -399,6 +461,50 @@ def test_a_post_github_refuses_is_kept_and_the_others_are_removed(
     assert [post[DiscussionPostKey.TITLE] for post in queued_posts(notes)] == [
         refused.title
     ]
+
+
+def test_the_workflow_comments_on_the_discussion_numbered(
+    repositories: RepositoriesByOwner,
+    owned_url: str,
+    settings: WorkflowSettings,
+    tmp_path: Path,
+) -> None:
+    notes = clone_notes_branch(repositories, owned_url, settings)
+    comment = NumberedDiscussionComment(116, "A comment.")
+    DiscussionPosting(notes).queue(comment)
+
+    finished, record = run_posting_workflow(repositories, owned_url, settings, tmp_path)
+
+    calls = parse_calls(record)
+    [looked_up] = [call for call in calls if "number=116" in call]
+    commented = [
+        argument
+        for call in calls
+        for argument in call
+        if argument.startswith("discussionId=")
+    ]
+    assert (finished.returncode, commented, queued_posts(notes)) == (
+        0,
+        ["discussionId=D_numbered"],
+        [],
+    )
+
+
+def test_a_comment_on_a_discussion_github_lacks_is_dropped_and_the_run_fails(
+    repositories: RepositoriesByOwner,
+    owned_url: str,
+    settings: WorkflowSettings,
+    tmp_path: Path,
+) -> None:
+    notes = clone_notes_branch(repositories, owned_url, settings)
+    DiscussionPosting(notes).queue(NumberedDiscussionComment(999, "A comment."))
+    DiscussionPosting(notes).queue(idea("Posted", DefaultDiscussionCategory.IDEAS))
+
+    finished, _ = run_posting_workflow(
+        repositories, owned_url, settings, tmp_path, unknown_number=999
+    )
+
+    assert (finished.returncode != 0, queued_posts(notes)) == (True, [])
 
 
 # %% the session log

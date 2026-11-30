@@ -16,11 +16,12 @@ from __future__ import annotations
 import re
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import IntEnum, StrEnum
 from pathlib import Path
 
 from domain_model.class_property import classproperty
+from domain_model.locations import PythonProjectFile
 from domain_model.shell import CommandLine, SimpleCommand
 
 from github_workflow.command_line import CommandOption, RunnableCommand
@@ -110,6 +111,18 @@ class SessionCommandApproval:
     The command line.
     """
 
+    working_directory: Path = field(default_factory=Path.cwd)
+    """
+    The directory the line runs in, and whose files a workflow command may name.
+    """
+
+    temporary_directory: Path = field(
+        default_factory=lambda: Path(tempfile.gettempdir())
+    )
+    """
+    The directory for temporary files, whose files a workflow command may name too.
+    """
+
     def approves(self) -> bool:
         """
         :return: Whether a session may run the line without anyone judging it.
@@ -142,18 +155,18 @@ class SessionCommandApproval:
         return (
             CommandOption.BODY_FILE,
             CommandOption.WHY_FILE,
+            CommandOption.COMMENTS_FILE,
             CommandOption.TEST,
             CommandOption.PYTHON,
         )
 
-    @staticmethod
-    def directory_reached(changes: list[SimpleCommand]) -> Path | None:
+    def directory_reached(self, changes: list[SimpleCommand]) -> Path | None:
         """
         :param changes: The commands run before the workflow's, ``cd`` among them.
         :return: The directory the workflow command runs in, ``None`` when a ``cd``
             names no directory.
         """
-        directory = Path.cwd()
+        directory = self.working_directory
         for change in changes:
             if change.program != HarmlessProgram.CD:
                 continue
@@ -167,10 +180,14 @@ class SessionCommandApproval:
         """
         :param command: The workflow command.
         :param directory: Where it runs.
-        :return: Whether a file one of its :attr:`path_options` names lies outside the
-            working directory and the temporary directory, links followed.
+        :return: Whether a file one of its :attr:`path_options` names lies outside
+            :attr:`working_directory` and :attr:`temporary_directory`, links followed
+            except the one to the interpreter of a virtual environment.
         """
-        places = [Path.cwd().resolve(), Path(tempfile.gettempdir()).resolve()]
+        places = [
+            self.working_directory.resolve(),
+            self.temporary_directory.resolve(),
+        ]
         arguments = command.arguments
         given: list[tuple[CommandOption, str]] = []
         for index, argument in enumerate(arguments):
@@ -188,7 +205,16 @@ class SessionCommandApproval:
             )
             if option is CommandOption.PYTHON and on_path:
                 continue
-            located = (directory / Path(value).expanduser()).resolve()
+            named = directory / Path(value).expanduser()
+            unfollowed = named.parent.resolve() / named.name
+            environment = unfollowed.parent.parent
+            in_environment = (
+                environment / PythonProjectFile.VIRTUAL_ENVIRONMENT_SETTINGS
+            ).is_file()
+            if option is CommandOption.PYTHON and in_environment:
+                located = unfollowed
+            else:
+                located = named.resolve()
             if not any(located.is_relative_to(place) for place in places):
                 return True
         return False

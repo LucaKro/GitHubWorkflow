@@ -9,10 +9,13 @@ import json
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from http import HTTPStatus
+from http import HTTPMethod, HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+
+from domain_model.github.reading_calls import GraphQLCall, GraphQLDocumentText
+from domain_model.github.vocabulary import PullRequestJSONKey
 
 # %% what the server is told and sent
 
@@ -73,6 +76,18 @@ class SentRequest:
     """
     Its ``Authorization`` header, ``None`` when it carried none.
     """
+
+    def writes(self) -> bool:
+        """
+        :return: Whether it may change something on GitHub: any method but ``GET``,
+            except a GraphQL document holding queries alone.
+        """
+        if self.method == HTTPMethod.GET:
+            return False
+        if self.path != f"/{GraphQLCall.endpoint}":
+            return True
+        document = (self.payload or {}).get(PullRequestJSONKey.QUERY, "")
+        return not GraphQLDocumentText(document).reads()
 
 
 # %% the server

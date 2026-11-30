@@ -18,10 +18,11 @@ from domain_model.git.remotes import (
     ProposedPush,
     Remote,
     RemoteBranch,
+    RemoteTrackingBranch,
     RepositoryBranch,
     UnconfiguredRemote,
 )
-from domain_model.git.revisions import BranchName, LocalBranch
+from domain_model.git.revisions import BranchName, Commit, LocalBranch
 from domain_model.git.working_tree import WorkingTree
 from domain_model.github.repository_client import (
     BranchStacks,
@@ -33,6 +34,7 @@ from domain_model.github.repository_client import (
     Reviewer,
     RewritablePullRequests,
 )
+from domain_model.github.review_comments import PullRequestDiff, ReviewLineComment
 from domain_model.github.stack_placement import StackPlacement
 from domain_model.github.vocabulary import PullRequestState
 from domain_model.repository import GitHubAddress, Repository
@@ -42,6 +44,7 @@ from github_workflow.command_line import RunnableCommand
 from github_workflow.exceptions import (
     BranchDeletedFromGitHubError,
     BranchNotPushedError,
+    GitHubCopyRewrittenError,
     ConflictMarkersLeftError,
     DetachedHeadError,
     DraftUnfinishedError,
@@ -66,6 +69,7 @@ from github_workflow.pull_request_description import (
 )
 from github_workflow.push_hook import PushHook
 from github_workflow.remotes import ForkUpstream
+from github_workflow.report_lines import CountedThing
 from github_workflow.settings import WorkflowSettings
 from github_workflow.workflow_step import WorkflowStep
 
@@ -307,13 +311,20 @@ class DescriptionEnding(ABC):
     """
 
     @abstractmethod
-    def append_once(self, body: str, branch: BranchName, base: BranchName) -> str:
+    def append_once(
+        self,
+        body: str,
+        branch: BranchName,
+        base: BranchName,
+        labels: Sequence[str] = (),
+    ) -> str:
         """
         :param body: A pull request's description, which may end with it already.
         :param branch: The pull request's branch.
         :param base: The branch it targets.
+        :param labels: The pull request's labels, none for one yet to be opened.
         :return: The description, ending with it once where a pull request onto that
-            base ends with it; unchanged otherwise.
+            base and so labelled ends with it; unchanged otherwise.
         """
 
 
@@ -698,7 +709,10 @@ class DescriptionRewrite(WorkflowStep):
                 self.body
                 if self.ending is None
                 else self.ending.append_once(
-                    self.body, pull_request.head.branch, pull_request.base
+                    self.body,
+                    pull_request.head.branch,
+                    pull_request.base,
+                    pull_request.labels,
                 )
             )
             self.pull_requests.set_description(self.number, body)
@@ -894,7 +908,7 @@ class PullRequestComment(WorkflowStep):
 class PullRequestReview(WorkflowStep):
     """
     A review, as comments without a verdict, of a pull request of the owner's
-    repository, which the person asked for.
+    repository, which the person asked for: its text, and comments on lines of its diff.
     """
 
     reviewer: Reviewer
@@ -912,9 +926,27 @@ class PullRequestReview(WorkflowStep):
     The review's text.
     """
 
+    line_comments: Sequence[ReviewLineComment] = ()
+    """
+    The comments on lines of the pull request's diff, each opening a review thread.
+    """
+
     def run(self) -> str:
-        url = self.reviewer.submit_review(self.number, self.body)
-        return f"reviewed #{self.number}: {url}"
+        """
+        :raises UncommentableLineError: If a line comment is on a line the diff does
+            not show; nothing is submitted then.
+        """
+        if self.line_comments:
+            diff = PullRequestDiff(self.reviewer.changed_files(self.number))
+            for comment in self.line_comments:
+                diff.check_commentable(comment)
+        url = self.reviewer.submit_review(self.number, self.body, self.line_comments)
+        threads = (
+            f" with {CountedThing.LINE_COMMENT.quantify(len(self.line_comments))}"
+            if self.line_comments
+            else ""
+        )
+        return f"reviewed #{self.number}{threads}: {url}"
 
 
 # %% bringing a branch up to date
@@ -929,6 +961,9 @@ class BranchSync(WorkflowStep):
     :raises BranchDeletedFromGitHubError: If GitHub had the branch and no longer has it.
     :raises GitCommandFailed: If GitHub cannot be reached, or the fetch fails although
         GitHub has the branch.
+    :raises UnpushedCommitsError: If each has commits the other lacks, local ones never
+        pushed.
+    :raises GitHubCopyRewrittenError: If so, and GitHub's copy was rewritten besides.
     """
 
     policy: WritePolicy
@@ -970,14 +1005,13 @@ class BranchSync(WorkflowStep):
             return f"{name} fast-forwarded to GitHub's"
         if on_github.is_contained_in(local):
             return f"{name} is ahead of GitHub's: push it"
-        seen = [
-            *([] if last_seen is None else [last_seen]),
-            *tracking.recorded_commits(),
-        ]
-        if not any(local.is_contained_in(commit) for commit in seen):
-            raise UnpushedCommitsError(name)
-        tree.reset_kept(on_github)
-        return f"{name} moved to the branch GitHub rebased"
+        diverged = DivergedBranch.from_tracking(local, tracking, last_seen)
+        if diverged.was_pushed():
+            tree.reset_kept(on_github)
+            return f"{name} moved to the branch GitHub rebased"
+        if diverged.rewritten_on_github():
+            raise GitHubCopyRewrittenError(name)
+        raise UnpushedCommitsError(name)
 
     def was_on_github(self, branch: RemoteBranch) -> bool:
         """
@@ -1138,6 +1172,105 @@ class BaseMerge(WorkflowStep):
                 raise StackedBranchMergeError(branch, pull_request.number)
         default = self.policy.remote.branch(self.policy.default_branch)
         return WorkBranchMerge(self.policy).merge(default, default.name)
+
+
+@dataclass(frozen=True)
+class DivergedBranch:
+    """
+    A branch and GitHub's copy of it, each with commits the other lacks.
+    """
+
+    local: Commit
+    """
+    Where the branch is.
+    """
+
+    on_github: Commit
+    """
+    Where GitHub's copy is, fetched.
+    """
+
+    seen: list[Commit]
+    """
+    Every commit the branch's remote-tracking branch was at, as far as the checkout
+    recorded.
+    """
+
+    @classmethod
+    def from_tracking(
+        cls,
+        local: Commit,
+        tracking: RemoteTrackingBranch,
+        last_seen: Commit | None,
+    ) -> DivergedBranch:
+        """
+        :param local: Where the branch is.
+        :param tracking: Its remote-tracking branch, just fetched.
+        :param last_seen: Where that was before the fetch, ``None`` where it was not.
+        :return: The branch and GitHub's copy, with every commit the remote-tracking
+            branch was at.
+        """
+        seen = [
+            *([] if last_seen is None else [last_seen]),
+            *tracking.recorded_commits(),
+        ]
+        return cls(local, tracking.commit(), seen)
+
+    def was_pushed(self) -> bool:
+        """
+        :return: Whether every commit of the branch was on GitHub once, so its copy
+            there replaced them, as a rebase on GitHub does.
+        """
+        return any(self.local.is_contained_in(commit) for commit in self.seen)
+
+    def rewritten_on_github(self) -> bool:
+        """
+        :return: Whether GitHub's copy lacks a commit the branch took from it, as after
+            a rebase, so merging it would bring in rewritten commits beside the old
+            ones.
+        """
+        return any(
+            commit.is_contained_in(self.local)
+            and not commit.is_contained_in(self.on_github)
+            for commit in self.seen
+        )
+
+
+@dataclass(frozen=True)
+class GitHubCopyMerge(WorkflowStep):
+    """
+    GitHub's copy of the checked-out work branch merged into it, bringing the two
+    together when someone else added commits to it on GitHub.
+
+    :raises DefaultBranchWriteError: If the default branch is checked out.
+    :raises BranchNotPushedError: If GitHub does not have the branch.
+    :raises GitHubCopyRewrittenError: If GitHub's copy lacks a commit the branch took
+        from it, as after a rebase; nothing is merged then.
+    :raises MergeConflictError: If the merge conflicts.
+    """
+
+    policy: WritePolicy
+    """
+    The checkout, its work branch and the owner's remote.
+    """
+
+    def run(self) -> str:
+        branch = self.policy.work_branch()
+        remote_branch = self.policy.remote.branch(branch)
+        tracking = remote_branch.tracking_branch
+        last_seen = tracking.commit_or_none()
+        fetched = remote_branch.fetch()
+        if not fetched.succeeded and remote_branch.exists():
+            fetched.raise_if_failed()
+        if not fetched.succeeded:
+            raise BranchNotPushedError(branch)
+        local = self.policy.checkout.working_tree.head()
+        diverged = DivergedBranch.from_tracking(local, tracking, last_seen)
+        if diverged.rewritten_on_github():
+            raise GitHubCopyRewrittenError(branch)
+        return WorkBranchMerge(self.policy).merge(
+            remote_branch, f"GitHub's copy of {branch}"
+        )
 
 
 @dataclass(frozen=True)

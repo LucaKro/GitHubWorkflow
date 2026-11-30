@@ -28,6 +28,7 @@ from domain_model.github.rest_models import (
     Workflow,
     WorkflowRun,
 )
+from domain_model.github.review_comments import ChangedFile, ReviewLineComment
 from domain_model.github.routes import RepositoryRoute
 from domain_model.github.stack_models import Stack
 from domain_model.github.vocabulary import (
@@ -102,13 +103,27 @@ class Reviewer(ABC):
     """
 
     @abstractmethod
-    def submit_review(self, number: int, body: str) -> str:
+    def submit_review(
+        self,
+        number: int,
+        body: str,
+        line_comments: Sequence[ReviewLineComment] = (),
+    ) -> str:
         """
         Submit a review of comments alone, without a verdict.
 
         :param number: The pull request to review.
         :param body: The review's text.
+        :param line_comments: The comments on lines of its diff, each opening a review
+            thread.
         :return: The review's URL.
+        """
+
+    @abstractmethod
+    def changed_files(self, number: int) -> list[ChangedFile]:
+        """
+        :param number: A pull request.
+        :return: Every file it changes, with its diff.
         """
 
 
@@ -779,14 +794,15 @@ class UpstreamIssueTracker(Commenter, IssueOpener, IssueTemplateSource, ABC):
 class ProposingFork(
     UpstreamRepository,
     ForkedRepository,
-    LabelWriter,
+    PullRequestWriter,
     ForkCommenter,
     RepositoryLabels,
     ABC,
 ):
     """
     A fork, as far as proposing its pull requests upstream goes: its pull requests and
-    default branch, what it was forked from, and commenting on and labelling them.
+    default branch, what it was forked from, and commenting on, labelling and
+    describing them.
     """
 
 
@@ -937,13 +953,30 @@ class GitHubRepository(
         )
         return str(created[RestJSONKey.HTML_URL])
 
-    def submit_review(self, number: int, body: str) -> str:
+    def submit_review(
+        self,
+        number: int,
+        body: str,
+        line_comments: Sequence[ReviewLineComment] = (),
+    ) -> str:
+        review: dict[str, Any] = {
+            RestJSONKey.BODY: body,
+            RestJSONKey.EVENT: ReviewEvent.COMMENT,
+        }
+        if line_comments:
+            review[RestJSONKey.COMMENTS] = [
+                comment.to_json() for comment in line_comments
+            ]
         submitted = self.api.request(
-            "POST",
-            self.route.review_submission(number),
-            {RestJSONKey.BODY: body, RestJSONKey.EVENT: ReviewEvent.COMMENT},
+            "POST", self.route.review_submission(number), review
         )
         return str(submitted[RestJSONKey.HTML_URL])
+
+    def changed_files(self, number: int) -> list[ChangedFile]:
+        return [
+            ChangedFile.from_json(entry)
+            for entry in self._every_entry(self.route.pull_request_files(number))
+        ]
 
     def label_events(self, number: int) -> list[LabelEvent]:
         return [

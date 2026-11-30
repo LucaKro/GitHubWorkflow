@@ -19,7 +19,11 @@ from domain_model.git.commands import GitCommandRunner
 from domain_model.git.exceptions import GitCommandFailed
 from domain_model.git.revisions import BranchName
 from domain_model.git.working_tree import Merge, WorkingTree
-from domain_model.github.exceptions import StackContinuesAboveError
+from domain_model.github.exceptions import (
+    StackBaseNotOpenError,
+    StackContinuesAboveError,
+    UncommentableLineError,
+)
 from domain_model.github.repository_client import (
     BranchStacks,
     PullRequestReader,
@@ -29,6 +33,7 @@ from domain_model.github.repository_client import (
 )
 from domain_model.github.rest_models import RestPullRequest
 from domain_model.github.stack_models import Stack
+from domain_model.github.review_comments import ChangedFile, ReviewLineComment
 from domain_model.github.stack_placement import StackPlacement
 from domain_model.github.vocabulary import PullRequestState
 from domain_model.repository import Repository
@@ -46,6 +51,7 @@ from github_workflow.exceptions import (
     DefaultBranchWriteError,
     DetachedHeadError,
     DraftUnfinishedError,
+    GitHubCopyRewrittenError,
     MergeConflictError,
     MissingWhyError,
     MergeInProgressError,
@@ -89,6 +95,7 @@ from github_workflow.work import (
     PersonCommandSuggestion,
     DescriptionRewrite,
     DraftOpening,
+    GitHubCopyMerge,
     LocalBranchFollowing,
     MergeAbort,
     MergeCompletion,
@@ -531,13 +538,27 @@ def test_a_draft_onto_a_pull_request_others_build_on_opens_nothing(
     assert [write for write in github.writes if write.startswith("open_draft")] == []
 
 
+def test_a_draft_onto_a_pull_request_that_is_not_open_opens_nothing(
+    work: WritePolicy,
+) -> None:
+    default = RepositoriesByOwner.default_branch
+    github = DraftsInMemory({1: default}, closed=frozenset({1}))
+
+    with pytest.raises(StackBaseNotOpenError):
+        draft(work, github, 1).run()
+
+    assert github.writes == []
+
+
 @dataclass(frozen=True)
 class EndingNamingTheBranch(DescriptionEnding):
     """
     Ends a description with its branch's name and the branch it targets.
     """
 
-    def append_once(self, body: str, branch: str, base: str) -> str:
+    def append_once(
+        self, body: str, branch: str, base: str, labels: Sequence[str] = ()
+    ) -> str:
         return f"{body} | {branch} onto {base}"
 
 
@@ -772,6 +793,68 @@ def test_a_branch_with_unpushed_commits_github_diverged_from_is_left_alone(
         BranchSync(work, PullRequestsFromBranchesInMemory()).run()
 
     assert work.checkout.git.run("rev-parse", "HEAD") == before
+
+
+def test_a_branch_diverged_from_github_s_takes_in_github_s_commits(
+    work: WritePolicy,
+    repositories: RepositoriesByOwner,
+    owned_url: str,
+    settings: WorkflowSettings,
+) -> None:
+    other = other_clone_pushing(repositories, owned_url, settings)
+    CommitWork(work, "Add b", [write(work.checkout, "b.txt")]).run()
+    git = work.checkout.git
+    local_commit = git.run("rev-parse", "HEAD")
+
+    GitHubCopyMerge(work).run()
+
+    on_github = other.checkout.git.run("rev-parse", "HEAD")
+    assert git.run("rev-parse", "HEAD^1", "HEAD^2").split() == [
+        local_commit,
+        on_github,
+    ]
+
+
+def rebase_on_github(repositories: RepositoriesByOwner, owned_url: str) -> None:
+    """
+    Rewrite the work branch's commit on GitHub, as GitHub's *Rebase stack* does.
+    """
+    rebaser = repositories.clone(owned_url, "rebaser").git
+    rebaser.run("switch", "--quiet", "feature")
+    rebaser.run("commit", "--quiet", "--amend", "--message", "Rebased")
+    rebaser.run("push", "--quiet", "--force", "origin", "feature")
+
+
+def test_a_branch_with_unpushed_commits_github_rebased_is_refused_as_rewritten(
+    work: WritePolicy, repositories: RepositoriesByOwner, owned_url: str
+) -> None:
+    rebase_on_github(repositories, owned_url)
+    CommitWork(work, "Add b", [write(work.checkout, "b.txt")]).run()
+
+    with pytest.raises(GitHubCopyRewrittenError):
+        BranchSync(work, PullRequestsFromBranchesInMemory()).run()
+
+
+def test_a_rebased_copy_on_github_is_not_merged_in(
+    work: WritePolicy, repositories: RepositoriesByOwner, owned_url: str
+) -> None:
+    rebase_on_github(repositories, owned_url)
+    CommitWork(work, "Add b", [write(work.checkout, "b.txt")]).run()
+    before = work.checkout.git.run("rev-parse", "HEAD")
+
+    with pytest.raises(GitHubCopyRewrittenError):
+        GitHubCopyMerge(work).run()
+
+    assert work.checkout.git.run("rev-parse", "HEAD") == before
+
+
+def test_a_branch_github_does_not_have_has_no_copy_to_merge(
+    work: WritePolicy,
+) -> None:
+    BranchStart(work, BranchName("unpushed")).run()
+
+    with pytest.raises(BranchNotPushedError):
+        GitHubCopyMerge(work).run()
 
 
 def test_a_branch_deleted_from_github_is_not_reported_as_never_pushed(
@@ -1591,9 +1674,16 @@ class ReviewsInMemory(Reviewer):
     The stand-in keeping the reviews submitted.
     """
 
-    submitted: list[tuple[int, str]] = field(default_factory=list)
+    submitted: list[tuple[int, str, list[ReviewLineComment]]] = field(
+        default_factory=list
+    )
     """
-    Each review submitted: the pull request and the review's text.
+    Each review submitted: the pull request, the review's text and its line comments.
+    """
+
+    files: list[ChangedFile] = field(default_factory=list)
+    """
+    The files every pull request changes.
     """
 
     @classproperty
@@ -1603,9 +1693,17 @@ class ReviewsInMemory(Reviewer):
         """
         return "https://github.com/an-owner/a-repository/pull/1#pullrequestreview-1"
 
-    def submit_review(self, number: int, body: str) -> str:
-        self.submitted.append((number, body))
+    def submit_review(
+        self,
+        number: int,
+        body: str,
+        line_comments: Sequence[ReviewLineComment] = (),
+    ) -> str:
+        self.submitted.append((number, body, list(line_comments)))
         return self.review_page
+
+    def changed_files(self, number: int) -> list[ChangedFile]:
+        return self.files
 
 
 def test_a_review_is_submitted_on_the_pull_request_named() -> None:
@@ -1613,7 +1711,31 @@ def test_a_review_is_submitted_on_the_pull_request_named() -> None:
 
     PullRequestReview(github, 1, "Reads well.").run()
 
-    assert github.submitted == [(1, "Reads well.")]
+    assert github.submitted == [(1, "Reads well.", [])]
+
+
+def changed_module() -> ChangedFile:
+    """:return: A file whose diff shows its lines 1 to 3, all added."""
+    return ChangedFile("module.py", "@@ -0,0 +1,3 @@\n+one\n+two\n+three")
+
+
+def test_a_review_s_line_comments_are_submitted_with_it() -> None:
+    github = ReviewsInMemory(files=[changed_module()])
+    comment = ReviewLineComment("module.py", 2, "Name it.")
+
+    PullRequestReview(github, 1, "Reads well.", [comment]).run()
+
+    assert github.submitted == [(1, "Reads well.", [comment])]
+
+
+def test_a_review_commenting_on_a_line_outside_the_diff_submits_nothing() -> None:
+    github = ReviewsInMemory(files=[changed_module()])
+    comment = ReviewLineComment("module.py", 4, "Past the end.")
+
+    with pytest.raises(UncommentableLineError):
+        PullRequestReview(github, 1, "Reads well.", [comment]).run()
+
+    assert github.submitted == []
 
 
 def test_a_submitted_review_is_reported_with_its_page() -> None:

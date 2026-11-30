@@ -101,6 +101,11 @@ class CountedThing(Enum):
     Review threads nobody resolved yet.
     """
 
+    LINE_COMMENT = ("line comment", "line comments")
+    """
+    Comments of a review on lines of a pull request's diff.
+    """
+
     WAITING_PULL_REQUEST = ("pull request waits", "pull requests wait")
     """
     Pull requests waiting on someone, the verb agreeing with the count.

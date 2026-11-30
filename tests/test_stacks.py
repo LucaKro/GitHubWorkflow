@@ -12,7 +12,10 @@ import sys
 
 import pytest
 from domain_model.git.remotes import RemoteName
-from domain_model.github.exceptions import StackContinuesAboveError
+from domain_model.github.exceptions import (
+    StackBaseNotOpenError,
+    StackContinuesAboveError,
+)
 from domain_model.github.stack_models import Stack
 from domain_model.github.stack_placement import StackPlacement
 
@@ -114,6 +117,15 @@ def test_a_stack_held_above_only_by_closed_pull_requests_is_made_again() -> None
 
     assert stack.numbers == [1, 2, 5]
     assert f"unstack {existing.number}" in repository.writes
+
+
+def test_a_pull_request_that_is_not_open_is_not_built_on() -> None:
+    repository = DraftsInMemory({1: "main", 2: "main"}, closed=frozenset({1}))
+
+    with pytest.raises(StackBaseNotOpenError):
+        placement(repository).place(1, 2)
+
+    assert repository.writes == []
 
 
 def test_a_pull_request_others_already_build_on_is_not_built_on_again() -> None:

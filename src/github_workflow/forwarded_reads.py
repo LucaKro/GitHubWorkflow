@@ -11,7 +11,7 @@ import json
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field, replace
-from enum import StrEnum
+from enum import IntEnum, StrEnum
 from pathlib import Path
 from typing import Any, Generic, Self, TypeVar
 
@@ -34,6 +34,7 @@ from domain_model.repository import Repository
 
 from github_workflow.exceptions import (
     ForwardedAnswerMissing,
+    ForwardedAnswerNewer,
     ForwardedAnswerUnreadable,
     ForwardedReadFailed,
     ForwardedReadNotStarted,
@@ -109,6 +110,24 @@ class ForwardedAnswerKey(StrEnum):
     GitHub's answers to its reads.
     """
 
+    FORMAT = "format"
+    """
+    The version of the form the answer is saved in, absent for
+    :attr:`AnswerFormat.FIRST`.
+    """
+
+
+class AnswerFormat(IntEnum):
+    """
+    The versions of the form an answer is saved in; a new member is added whenever the
+    form changes, and the last one is the form this code saves.
+    """
+
+    FIRST = 1
+    """
+    The request and its recording, with no :attr:`ForwardedAnswerKey.FORMAT`.
+    """
+
 
 @dataclass(frozen=True)
 class ForwardedAnswer(Generic[ReadResult]):
@@ -139,17 +158,29 @@ class ForwardedAnswer(Generic[ReadResult]):
         request.read(recording)
         return cls(request, recording.recording)
 
-    def to_json(self) -> str:
-        """:return: The answer, as the notes branch holds it."""
-        return json.dumps(
-            {
-                ForwardedAnswerKey.REQUEST: self.request.to_json(),
-                ForwardedAnswerKey.RECORDING: json.loads(self.recording.to_json()),
-            }
-        )
+    @classproperty
+    def format_version(cls) -> AnswerFormat:
+        """
+        The version of the form :meth:`to_json` saves an answer in.
+        """
+        return max(AnswerFormat)
 
-    @staticmethod
+    def to_json(self) -> str:
+        """
+        :return: The answer, as the notes branch holds it, naming its form unless it
+            is :attr:`AnswerFormat.FIRST`.
+        """
+        answer: dict[str, Any] = {
+            ForwardedAnswerKey.REQUEST: self.request.to_json(),
+            ForwardedAnswerKey.RECORDING: json.loads(self.recording.to_json()),
+        }
+        if self.format_version is not AnswerFormat.FIRST:
+            answer[ForwardedAnswerKey.FORMAT] = self.format_version
+        return json.dumps(answer)
+
+    @classmethod
     def replay(
+        cls,
         saved: str,
         request_type: type[ForwardedRequest[ReadResult]],
         name: str,
@@ -159,11 +190,16 @@ class ForwardedAnswer(Generic[ReadResult]):
         :param request_type: The kind of request it answers.
         :param name: The answer's file name on the notes branch.
         :return: What the request's reads give, read again from GitHub's answers, or
-            why this session's code cannot read them.
+            why this session's code cannot read them, such as an answer saved in a
+            newer form than it reads. Keys it does not know are left unread.
         """
         data = json.loads(saved)
         subject = request_type.subject
-        if set(data) != set(ForwardedAnswerKey):
+        saved_format = data.get(ForwardedAnswerKey.FORMAT, AnswerFormat.FIRST)
+        if isinstance(saved_format, int) and saved_format > cls.format_version:
+            return ForwardedAnswerNewer(subject, saved_format, cls.format_version)
+        required = {ForwardedAnswerKey.REQUEST, ForwardedAnswerKey.RECORDING}
+        if not required <= set(data):
             return ForwardedAnswerUnreadable(
                 subject,
                 "the answer is not in the form this session reads",

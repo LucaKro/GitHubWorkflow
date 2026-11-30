@@ -223,17 +223,14 @@ class PytestRun:
 
     search_path: Sequence[str]
     """
-    The directories packages are imported from, before the interpreter's own.
+    The directories packages are imported from, before the interpreter's own; the
+    module search path of the process starting the run is left out.
     """
 
     def run(self) -> PytestResult:
         """
         :return: How the run went.
         """
-        search_path = list(self.search_path)
-        inherited = PythonVariable.MODULE_SEARCH_PATH.read()
-        if inherited:
-            search_path.append(inherited)
         ran = CommandRunner(self.directory).run(
             self.python,
             "-m",
@@ -241,7 +238,7 @@ class PytestRun:
             f"{PytestOption.JUNIT_XML}={self.report}",
             str(self.test),
             environment={
-                PythonVariable.MODULE_SEARCH_PATH: os.pathsep.join(search_path)
+                PythonVariable.MODULE_SEARCH_PATH: os.pathsep.join(self.search_path)
             },
         )
         if not self.report.exists():

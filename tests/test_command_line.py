@@ -6,10 +6,15 @@ declared once, and its parser, the lines naming it and who may run it follow fro
 from __future__ import annotations
 
 import argparse
+import json
+import os
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from domain_model.github.exceptions import MalformedLineCommentError
+from domain_model.github.review_comments import ReviewLineComment
+from domain_model.locations import PathEnumeration
 
 from github_workflow.command_line import (
     CommandOption,
@@ -19,11 +24,18 @@ from github_workflow.command_line import (
     SessionRunsOnPersonsWord,
 )
 from github_workflow.command_steps import CommandStep
-from github_workflow.exceptions import WorkflowMarkerError
+from github_workflow.exceptions import (
+    LineCommentsUnreadableError,
+    MissingArgumentFileError,
+    WorkflowMarkerError,
+)
 from github_workflow.findings import Priority
 from github_workflow.markers import WorkflowMarker
 from github_workflow.session import WorkflowSession
 from github_workflow.settings import WorkflowSettings
+from github_workflow.work import GitHubCopyMerge, PullRequestReview
+
+from .repositories_by_owner import RepositoriesByOwner
 
 # %% the parser
 
@@ -113,6 +125,189 @@ def test_text_without_a_workflow_marker_is_read_as_given(
     step = build_step(RunnableCommand.FINDING_COMMENT, tmp_path, settings, text)
 
     assert (step.body, step.title, step.reason, step.message) == (text,) * 4
+
+
+@pytest.mark.parametrize(
+    "read",
+    [lambda step: step.body, lambda step: step.why_it_matters_section],
+    ids=["body file", "why file"],
+)
+def test_a_file_that_does_not_exist_is_refused(
+    read: Callable[[CommandStep], str | None],
+    tmp_path: Path,
+    settings: WorkflowSettings,
+) -> None:
+    step = build_step(RunnableCommand.FINDING_COMMENT, tmp_path, settings, "text")
+    step.arguments.body_file.unlink()
+
+    with pytest.raises(MissingArgumentFileError):
+        read(step)
+
+
+# %% a review's line comments
+
+
+class LineCommentsDataset(PathEnumeration):
+    """
+    Files of line comments ``review submit`` is given.
+    """
+
+    LISTED = Path(__file__).parent / "dataset" / "review" / "line_comments.json"
+    """
+    Two comments: one on a line of the head's version, one on a range of the base's.
+    """
+
+    UNREADABLE = (
+        Path(__file__).parent / "dataset" / "review" / "unreadable_line_comments.json"
+    )
+    """
+    One comment, not in a list.
+    """
+
+    MALFORMED = (
+        Path(__file__).parent / "dataset" / "review" / "malformed_line_comments.json"
+    )
+    """
+    A list holding one comment whose line is given as text.
+    """
+
+
+def review_step(
+    comments_file: Path, tmp_path: Path, settings: WorkflowSettings
+) -> CommandStep:
+    """
+    :param comments_file: What ``--comments-file`` is given.
+    :param tmp_path: Where the session's checkout is.
+    :param settings: The workflow's settings.
+    :return: What builds the step of ``review submit`` given that file.
+    """
+    command = RunnableCommand.REVIEW_SUBMIT
+    arguments = argparse.Namespace(
+        command=command.words[0], action=command.words[1], comments_file=comments_file
+    )
+    return CommandStep.from_arguments(WorkflowSession(tmp_path, settings), arguments)
+
+
+def test_a_review_s_line_comments_are_read_from_the_file(
+    tmp_path: Path, settings: WorkflowSettings
+) -> None:
+    step = review_step(LineCommentsDataset.LISTED.value, tmp_path, settings)
+
+    assert step.line_comments == [
+        ReviewLineComment.from_json(entry)
+        for entry in json.loads(LineCommentsDataset.LISTED.read_text())
+    ]
+
+
+def test_a_file_holding_a_malformed_line_comment_is_refused(
+    tmp_path: Path, settings: WorkflowSettings
+) -> None:
+    step = review_step(LineCommentsDataset.MALFORMED.value, tmp_path, settings)
+
+    with pytest.raises(MalformedLineCommentError):
+        step.line_comments
+
+
+def test_a_file_holding_no_list_of_line_comments_is_refused(
+    tmp_path: Path, settings: WorkflowSettings
+) -> None:
+    step = review_step(LineCommentsDataset.UNREADABLE.value, tmp_path, settings)
+
+    with pytest.raises(LineCommentsUnreadableError):
+        step.line_comments
+
+
+def test_review_submit_with_a_comments_file_submits_its_comments(
+    repositories: RepositoriesByOwner, owned_url: str, settings: WorkflowSettings
+) -> None:
+    checkout = repositories.clone(owned_url, "session")
+    arguments = RunnableCommand.parser().parse_args(
+        [
+            *RunnableCommand.REVIEW_SUBMIT.words,
+            "7",
+            str(CommandOption.BODY_FILE),
+            os.devnull,
+            str(CommandOption.COMMENTS_FILE),
+            str(LineCommentsDataset.LISTED.value),
+        ]
+    )
+
+    step = WorkflowSession(checkout.root, settings).step(arguments)
+
+    assert (type(step), step.number, step.line_comments) == (
+        PullRequestReview,
+        7,
+        [
+            ReviewLineComment.from_json(entry)
+            for entry in json.loads(LineCommentsDataset.LISTED.read_text())
+        ],
+    )
+
+
+# %% syncing with GitHub's copy
+
+
+def test_sync_github_merges_github_s_copy(
+    repositories: RepositoriesByOwner, owned_url: str, settings: WorkflowSettings
+) -> None:
+    checkout = repositories.clone(owned_url, "session")
+    arguments = RunnableCommand.parser().parse_args(
+        [*RunnableCommand.SYNC.words, str(CommandOption.GITHUB)]
+    )
+
+    step = WorkflowSession(checkout.root, settings).step(arguments)
+
+    assert type(step) is GitHubCopyMerge
+
+
+# %% the interpreter tests run with
+
+
+def interpreter_step(
+    python: str, tmp_path: Path, settings: WorkflowSettings
+) -> CommandStep:
+    """
+    :param python: What ``--python`` is given.
+    :param tmp_path: Where the session's checkout is.
+    :param settings: The workflow's settings.
+    :return: What builds the step of ``finding prove`` given that interpreter.
+    """
+    command = RunnableCommand.FINDING_PROVE
+    arguments = argparse.Namespace(
+        command=command.words[0], action=command.words[1], python=python
+    )
+    return CommandStep.from_arguments(WorkflowSession(tmp_path, settings), arguments)
+
+
+def test_a_relative_interpreter_is_made_absolute_from_where_the_command_runs(
+    tmp_path: Path, settings: WorkflowSettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    interpreter = tmp_path / ".venv" / "bin" / "python"
+    interpreter.parent.mkdir(parents=True)
+    interpreter.write_text("")
+    monkeypatch.chdir(tmp_path)
+
+    step = interpreter_step(str(interpreter.relative_to(tmp_path)), tmp_path, settings)
+
+    assert step.interpreter == str(interpreter)
+
+
+def test_an_interpreter_named_without_a_path_is_kept(
+    tmp_path: Path, settings: WorkflowSettings
+) -> None:
+    step = interpreter_step("python3", tmp_path, settings)
+
+    assert step.interpreter == "python3"
+
+
+def test_an_interpreter_path_naming_no_file_is_refused(
+    tmp_path: Path, settings: WorkflowSettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    step = interpreter_step(".venv/bin/python", tmp_path, settings)
+
+    with pytest.raises(MissingArgumentFileError):
+        step.interpreter
 
 
 # %% lines naming a command

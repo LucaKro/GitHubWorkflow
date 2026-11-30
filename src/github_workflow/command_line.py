@@ -313,6 +313,11 @@ class IdeaSubcommand(StrEnum):
     Queue an idea to be posted to the repository's Discussions.
     """
 
+    COMMENT = "comment"
+    """
+    Queue a comment to be posted on one of the repository's discussions.
+    """
+
 
 class TagSubcommand(StrEnum):
     """
@@ -443,6 +448,11 @@ class CommandOption(StrEnum):
     The file holding why a finding or a pull request matters.
     """
 
+    COMMENTS_FILE = "--comments-file"
+    """
+    The file holding a review's comments on lines of the pull request's diff.
+    """
+
     REPLACES = "--replaces"
     """
     The pull request a draft replaces.
@@ -476,6 +486,11 @@ class CommandOption(StrEnum):
     BASE = "--base"
     """
     Sync by merging the default branch into the work branch instead.
+    """
+
+    GITHUB = "--github"
+    """
+    Sync by merging GitHub's copy of the work branch into it instead.
     """
 
     CONTINUE = "--continue"
@@ -1184,6 +1199,13 @@ class RunnableCommand(CommandSpecification, Enum):
                 alternative=True,
             ),
             CommandArgument(
+                CommandOption.GITHUB,
+                description="instead, merge GitHub's copy of the work branch into it, "
+                "when each has commits the other lacks",
+                count=ArgumentCount.NONE,
+                alternative=True,
+            ),
+            CommandArgument(
                 CommandOption.ON,
                 "number",
                 "instead, merge the branch of this open pull request into the work "
@@ -1453,6 +1475,17 @@ class RunnableCommand(CommandSpecification, Enum):
     ``idea file``.
     """
 
+    IDEA_COMMENT = (
+        (WorkflowCommand.IDEA, IdeaSubcommand.COMMENT),
+        "queue a comment on a discussion, such as an idea; the repository's Actions "
+        "post it",
+        SessionRuns(),
+        (CommandArgument.number(), CommandArgument.body_file()),
+    )
+    """
+    ``idea comment``.
+    """
+
     CLEANUP = (
         (WorkflowCommand.CLEANUP,),
         "delete branches of closed pull requests, and clones of somebody else's "
@@ -1622,6 +1655,14 @@ class RunnableCommand(CommandSpecification, Enum):
         (
             CommandArgument.number("the pull request"),
             CommandArgument.body_file("the review"),
+            CommandArgument(
+                CommandOption.COMMENTS_FILE,
+                "file",
+                "a JSON list of comments on lines of the diff, each with path, line "
+                "and body, and optionally start_line and side (RIGHT or LEFT); each "
+                "opens a review thread",
+                Path,
+            ),
         ),
     )
     """

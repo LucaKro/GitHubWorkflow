@@ -8,8 +8,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from domain_model.git.revisions import BranchName
-from domain_model.github.exceptions import StackContinuesAboveError
+from domain_model.github.exceptions import (
+    StackBaseNotOpenError,
+    StackContinuesAboveError,
+)
 from domain_model.github.repository_client import StackHost
+from domain_model.github.rest_models import RestPullRequest
 from domain_model.github.stack_models import Stack
 from domain_model.github.vocabulary import PullRequestState
 
@@ -37,12 +41,13 @@ class StackPlacement:
             *above*.
         :raises StackContinuesAboveError: If other open pull requests already sit on
             *below*.
+        :raises StackBaseNotOpenError: If *below* is merged or closed.
 
         .. note:: A stack holding *above* elsewhere is dissolved first, and what was
            below *above* in it made again: GitHub refuses to change the base of a pull
            request in a stack.
         """
-        below_branch = self.host.pull_request(below).head.branch
+        below_branch = self.open_pull_request(below).head.branch
         stack = self.host.containing_stack(below)
         on_top = (
             [] if stack is None else stack.numbers[stack.numbers.index(below) + 1 :]
@@ -89,11 +94,24 @@ class StackPlacement:
         :param below: A pull request another is to be put on top of.
         :raises StackContinuesAboveError: If other open pull requests already sit on
             it.
+        :raises StackBaseNotOpenError: If it is merged or closed.
         """
+        self.open_pull_request(below)
         stack = self.host.containing_stack(below)
         if stack is None:
             return
         self.refuse_open_on_top(below, stack.numbers[stack.numbers.index(below) + 1 :])
+
+    def open_pull_request(self, below: int) -> RestPullRequest:
+        """
+        :param below: A pull request another is to be put on top of.
+        :return: It, read from the repository.
+        :raises StackBaseNotOpenError: If it is merged or closed.
+        """
+        pull_request = self.host.pull_request(below)
+        if pull_request.state is not PullRequestState.OPEN:
+            raise StackBaseNotOpenError(below, pull_request.state)
+        return pull_request
 
     def refuse_open_on_top(self, below: int, on_top: list[int]) -> None:
         """

@@ -15,6 +15,8 @@ from domain_model.repository import Repository
 
 if TYPE_CHECKING:
     from domain_model.code_version import CodeVersion
+    from domain_model.github.review_comments import DiffSide
+    from domain_model.github.vocabulary import PullRequestState
 
 # %% reading one pull request's review state
 
@@ -367,7 +369,103 @@ class UnreadableRecordingError(DataclassException, ValueError):
         return "Record the answers again with this version."
 
 
+@dataclass
+class MalformedLineCommentError(DataclassException, ValueError):
+    """
+    Raised when a review's line comment is not in the shape GitHub takes one in.
+    """
+
+    problem: str
+    """
+    What is wrong with it.
+    """
+
+    def error_message(self) -> str:
+        return f"a line comment is malformed: {self.problem}"
+
+    def suggest_correction(self) -> str:
+        return (
+            "Give each comment path and body as text, line as a positive number, and "
+            "optionally start_line before it and side as RIGHT or LEFT."
+        )
+
+
+@dataclass
+class UncommentableLineError(DataclassException, ValueError):
+    """
+    Raised when a review is to comment on a line its pull request's diff does not show,
+    which GitHub refuses.
+    """
+
+    path: str
+    """
+    The file.
+    """
+
+    first_line: int
+    """
+    The first line the comment is on.
+    """
+
+    last_line: int
+    """
+    The last line the comment is on.
+    """
+
+    side: DiffSide
+    """
+    The version of the file the lines are numbered in.
+    """
+
+    def error_message(self) -> str:
+        lines = (
+            f"line {self.last_line}"
+            if self.first_line == self.last_line
+            else f"lines {self.first_line} to {self.last_line}"
+        )
+        return (
+            f"{self.path} {lines}, on the {self.side} side, is not in the pull "
+            f"request's diff; nothing was submitted"
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "Comment on lines the diff shows, numbered in the head's version for the "
+            "RIGHT side and in the base's for the LEFT side, or say the point in the "
+            "review's text."
+        )
+
+
 # %% stacks
+
+
+@dataclass
+class StackBaseNotOpenError(DataclassException, ValueError):
+    """
+    Raised when a pull request is to go on top of one that is merged or closed, whose
+    branch a pull request can no longer target.
+    """
+
+    below: int
+    """
+    The pull request that was to be built on.
+    """
+
+    state: PullRequestState
+    """
+    Where it stands instead of open.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"#{self.below} is {self.state}, not open, so there is nothing to build on"
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "Target the default branch, or an open pull request, instead; the default "
+            "branch holds a merged pull request's changes once it is merged in."
+        )
 
 
 @dataclass

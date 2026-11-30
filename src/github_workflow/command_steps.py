@@ -6,8 +6,11 @@ runs in.
 from __future__ import annotations
 
 import argparse
+import json
+import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from domain_model.class_family import ClassFamily
@@ -18,6 +21,7 @@ from domain_model.github.discussions import (
     DiscussionCategory,
 )
 from domain_model.github.repository_client import GitHubRepository
+from domain_model.github.review_comments import ReviewLineComment
 from domain_model.repository import Repository
 
 from github_workflow.cleanup import (
@@ -27,8 +31,18 @@ from github_workflow.cleanup import (
     UnusedCloneRemoval,
 )
 from github_workflow.command_line import CommandOption, PriorityLevel, RunnableCommand
-from github_workflow.exceptions import WorkflowMarkerError
-from github_workflow.discussions import DiscussionPost, DiscussionPosting, IdeaFiling
+from github_workflow.exceptions import (
+    LineCommentsUnreadableError,
+    MissingArgumentFileError,
+    WorkflowMarkerError,
+)
+from github_workflow.discussions import (
+    DiscussionPost,
+    DiscussionPosting,
+    IdeaCommenting,
+    IdeaFiling,
+    NumberedDiscussionComment,
+)
 from github_workflow.findings import (
     FindingAcceptance,
     FindingClosing,
@@ -100,6 +114,7 @@ from github_workflow.work import (
     DescribedRewrite,
     DescriptionRewrite,
     DraftOpening,
+    GitHubCopyMerge,
     MergeAbort,
     MergeCompletion,
     NotesSaving,
@@ -179,10 +194,39 @@ class CommandStep(ClassFamily, ABC):
         """
         :return: The text of the file ``--body-file`` names, ``None`` without one.
         :raises WorkflowMarkerError: If it carries a workflow marker.
+        :raises MissingArgumentFileError: If the file does not exist.
         """
         file = self.arguments.body_file
-        text = None if file is None else file.read_text()
+        text = None if file is None else self.read_file(CommandOption.BODY_FILE, file)
         return self.refuse_markers(text, CommandOption.BODY_FILE)
+
+    @staticmethod
+    def read_file(option: CommandOption, file: Path) -> str:
+        """
+        :param option: The option naming the file.
+        :param file: The file it names.
+        :return: The file's text.
+        :raises MissingArgumentFileError: If the file does not exist, or is a
+            directory.
+        """
+        if not file.exists() or file.is_dir():
+            raise MissingArgumentFileError(option, file)
+        return file.read_text()
+
+    @property
+    def interpreter(self) -> str:
+        """
+        :return: The interpreter ``--python`` names: a bare name as given, to be looked
+            up where commands are, and a path made absolute.
+        :raises MissingArgumentFileError: If a path names no file.
+        """
+        python = self.arguments.python
+        if os.sep not in python:
+            return python
+        located = Path(python).absolute()
+        if not located.is_file():
+            raise MissingArgumentFileError(CommandOption.PYTHON, Path(python))
+        return str(located)
 
     @property
     def why_it_matters_section(self) -> WhyItMattersSection | None:
@@ -191,11 +235,14 @@ class CommandStep(ClassFamily, ABC):
         :raises WorkflowMarkerError: If it carries a workflow marker.
         :raises EmptyWhyError: If it holds no text.
         :raises WhyTooLongError: If it is longer than a why may be.
+        :raises MissingArgumentFileError: If the file does not exist.
         """
         file = self.arguments.why_file
         if file is None:
             return None
-        text = self.refuse_markers(file.read_text(), CommandOption.WHY_FILE)
+        text = self.refuse_markers(
+            self.read_file(CommandOption.WHY_FILE, file), CommandOption.WHY_FILE
+        )
         return WhyItMattersSection.from_text(text)
 
     @property
@@ -239,9 +286,7 @@ class CommandStep(ClassFamily, ABC):
         if not change.added_issues:
             return ()
         session = self.session
-        runner = session.proof_runner(
-            self.arguments.python, session.named_branch(built_on)
-        )
+        runner = session.proof_runner(self.interpreter, session.named_branch(built_on))
         authors = session.trusted_authors
         return tuple(
             WorkableFinding(
@@ -452,6 +497,8 @@ class SyncStep(CommandStep):
             return ForkMainSync(session.policy, session.github)
         if arguments.base:
             return BaseMerge(session.policy, session.github)
+        if arguments.github:
+            return GitHubCopyMerge(session.policy)
         if arguments.on is not None:
             return PullRequestMerge(session.policy, session.github, arguments.on)
         if arguments.resolved:
@@ -613,7 +660,7 @@ class FindingFileStep(CommandStep):
             self.priority,
             suggestion,
             FindingTest.read(session.checkout, arguments.test),
-            session.proof_runner(arguments.python, session.default_branch()),
+            session.proof_runner(self.interpreter, session.default_branch()),
         )
 
 
@@ -725,7 +772,32 @@ class ReviewSubmitStep(CommandStep):
         return RunnableCommand.REVIEW_SUBMIT
 
     def step(self) -> WorkflowStep:
-        return PullRequestReview(self.session.github, self.arguments.number, self.body)
+        return PullRequestReview(
+            self.session.github, self.arguments.number, self.body, self.line_comments
+        )
+
+    @property
+    def line_comments(self) -> list[ReviewLineComment]:
+        """
+        :return: The comments the file ``--comments-file`` lists, none without one.
+        :raises MissingArgumentFileError: If the file does not exist.
+        :raises LineCommentsUnreadableError: If it is no JSON list.
+        :raises MalformedLineCommentError: If an entry is no comment GitHub takes.
+        """
+        file = self.arguments.comments_file
+        if file is None:
+            return []
+        text = self.refuse_markers(
+            self.read_file(CommandOption.COMMENTS_FILE, file),
+            CommandOption.COMMENTS_FILE,
+        )
+        try:
+            listed = json.loads(text)
+        except json.JSONDecodeError as unreadable:
+            raise LineCommentsUnreadableError(file, str(unreadable)) from unreadable
+        if not isinstance(listed, list):
+            raise LineCommentsUnreadableError(file, "it holds no list")
+        return [ReviewLineComment.from_json(entry) for entry in listed]
 
 
 @dataclass(frozen=True)
@@ -800,7 +872,7 @@ class FindingProveStep(CommandStep):
             session.github,
             arguments.number,
             FindingTest.read(session.checkout, arguments.test),
-            session.proof_runner(arguments.python, session.named_branch(arguments.on)),
+            session.proof_runner(self.interpreter, session.named_branch(arguments.on)),
         )
 
 
@@ -833,7 +905,7 @@ class FindingRecheckStep(CommandStep):
         session, arguments = self.session, self.arguments
         return FindingRecheck(
             session.github,
-            session.proof_runner(arguments.python, session.named_branch(arguments.on)),
+            session.proof_runner(self.interpreter, session.named_branch(arguments.on)),
             session.trusted_authors,
             arguments.number,
         )
@@ -855,7 +927,7 @@ class FindingCloseStep(CommandStep):
         return FindingClosing(
             session.github,
             arguments.number,
-            session.proof_runner(arguments.python, default_branch),
+            session.proof_runner(self.interpreter, default_branch),
             session.trusted_authors,
             default_branch,
             arguments.fixed_by,
@@ -895,6 +967,26 @@ class IdeaFileStep(CommandStep):
             DiscussionPosting(session.notes),
             session.remote.repository,
             DiscussionPost(DiscussionCategory(category), self.title, self.body),
+        )
+
+
+@dataclass(frozen=True)
+class IdeaCommentStep(CommandStep):
+    """
+    Builds the step ``idea comment`` asks for.
+    """
+
+    @classproperty
+    def command(cls) -> RunnableCommand:
+        return RunnableCommand.IDEA_COMMENT
+
+    def step(self) -> WorkflowStep:
+        session, arguments = self.session, self.arguments
+        return IdeaCommenting(
+            session.github,
+            DiscussionPosting(session.notes),
+            session.remote.repository,
+            NumberedDiscussionComment(arguments.number, self.body),
         )
 
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from abc import ABC
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from domain_model.exceptions import DataclassException
@@ -223,7 +224,8 @@ class PushRefusedError(DataclassException, RuntimeError):
 @dataclass
 class BranchNotPushedError(DataclassException, RuntimeError):
     """
-    Raised when a pull request is asked for a branch GitHub does not have.
+    Raised when a pull request is asked for, or GitHub's copy is to be merged, of a
+    branch GitHub does not have.
     """
 
     branch: BranchName
@@ -256,7 +258,37 @@ class UnpushedCommitsError(DataclassException, RuntimeError):
         )
 
     def suggest_correction(self) -> str:
-        return "Ask the person running the tool how to bring the two together."
+        return (
+            f"Run `{RunnableCommand.SYNC.usage(CommandOption.GITHUB)}` to merge "
+            "GitHub's copy into it, or ask the person running the tool how else to "
+            "bring the two together."
+        )
+
+
+@dataclass
+class GitHubCopyRewrittenError(DataclassException, RuntimeError):
+    """
+    Raised when GitHub's copy of a branch lacks commits the branch took from it, as
+    after a rebase, while the branch has commits GitHub lacks.
+    """
+
+    branch: BranchName
+    """
+    The branch.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"GitHub's copy of {self.branch} was rewritten, as a rebase does, and "
+            f"{self.branch} has commits it lacks; merging it would bring in the "
+            "rewritten commits beside the old ones"
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "Ask the person running the tool how to bring the two together, such as "
+            "moving the branch to GitHub's copy and making the local commits again."
+        )
 
 
 @dataclass
@@ -775,6 +807,58 @@ class WorkflowMarkerError(DataclassException, ValueError):
 
     def suggest_correction(self) -> str:
         return "Leave the comment out; only the workflow writes its records."
+
+
+@dataclass
+class MissingArgumentFileError(DataclassException, FileNotFoundError):
+    """
+    Raised when an option of a command names a file that does not exist.
+    """
+
+    option: CommandOption
+    """
+    The option naming it.
+    """
+
+    file: Path
+    """
+    The file named, relative to the directory the command runs in.
+    """
+
+    def error_message(self) -> str:
+        return f"{self.option} names {self.file}, which is no file"
+
+    def suggest_correction(self) -> str:
+        return (
+            f"Pass {self.option} a file that exists, its path absolute or relative to "
+            "the directory the command runs in."
+        )
+
+
+@dataclass
+class LineCommentsUnreadableError(DataclassException, ValueError):
+    """
+    Raised when the file of a review's line comments holds no JSON list.
+    """
+
+    file: Path
+    """
+    The file.
+    """
+
+    problem: str
+    """
+    What is wrong with it.
+    """
+
+    def error_message(self) -> str:
+        return f"{self.file} is no list of line comments: {self.problem}"
+
+    def suggest_correction(self) -> str:
+        return (
+            "Write a JSON list of objects, each with path, line and body, and "
+            "optionally start_line and side (RIGHT or LEFT)."
+        )
 
 
 # %% findings
@@ -1512,6 +1596,36 @@ class ForwardedAnswerUnreadable(ForwardedReadUnavailable):
                 f"{self.replayer.described}."
             )
         return f"Run `{self.reading_command_line}` again."
+
+
+@dataclass
+class ForwardedAnswerNewer(ForwardedReadUnavailable):
+    """
+    The repository's Actions saved the answer in a newer form than this session's code
+    reads: they run a newer version of the workflow.
+    """
+
+    saved_format: int
+    """
+    The version of the form the answer is saved in.
+    """
+
+    read_format: int
+    """
+    The version of the form this session's code reads.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"the answer is saved in form {self.saved_format}, newer than form "
+            f"{self.read_format}, which this session reads"
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "Update the plugin: the repository's Actions run a newer version of the "
+            "workflow than this session."
+        )
 
 
 @dataclass
