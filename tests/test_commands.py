@@ -593,6 +593,21 @@ def test_a_session_reported_at_its_start_is_not_reported_again(
 # %% merged branches
 
 
+@pytest.fixture(params=[True, False], ids=["cloud", "local"])
+def pinned_place(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Runs the test once as a Claude Code cloud session and once as a local one, whatever
+    the machine running it is.
+    """
+    if request.param:
+        monkeypatch.setenv(ClaudeCodeVariable.REMOTE, "true")
+    else:
+        monkeypatch.delenv(ClaudeCodeVariable.REMOTE, raising=False)
+
+
+@pytest.mark.usefixtures("pinned_place")
 def test_a_session_leaves_merged_branch_deletion_that_is_off_to_the_person(
     repositories: RepositoriesByOwner,
     owned_url: str,
@@ -605,7 +620,7 @@ def test_a_session_leaves_merged_branch_deletion_that_is_off_to_the_person(
 
     start_session(repositories.clone(owned_url, "session"))
 
-    assert {sent.method for sent in github.sent} == {"GET"}
+    assert [sent for sent in github.sent if sent.writes()] == []
 
 
 def test_a_session_links_to_the_settings_of_a_feature_that_is_off(
@@ -626,12 +641,13 @@ def test_a_session_links_to_the_settings_of_a_feature_that_is_off(
     )
 
 
+@pytest.mark.usefixtures("pinned_place")
 def test_a_session_whose_repository_deletes_merged_branches_changes_nothing(
     repositories: RepositoriesByOwner, owned_url: str, github: ReplayedApi
 ) -> None:
     start_session(repositories.clone(owned_url, "session"))
 
-    assert {sent.method for sent in github.sent} == {"GET"}
+    assert [sent for sent in github.sent if sent.writes()] == []
 
 
 # %% saving

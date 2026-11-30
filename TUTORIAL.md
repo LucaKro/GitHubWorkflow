@@ -110,8 +110,10 @@ github-workflow review resolve <comment id>      # only once the fix is pushed
 `describe <number>` rewrites another pull request, `stack on <below> <above>` moves
 one in a stack, and `comment <number> --body-file <file>` and `review submit <number>
 --body-file <file>` post a comment or a review, as comments without a verdict, on a
-pull request of your repository. All are your decisions: a session runs them only when
-you said so.
+pull request of your repository; `--comments-file <file>` adds a review's comments on
+lines of the diff, each opening a thread, and nothing is posted when one is on a line
+the diff does not show. All are your decisions: a session runs them only when you said
+so.
 
 Every command prints one line saying what it did. A refusal says why and what to run
 instead, never a traceback.
@@ -150,6 +152,7 @@ settle with `sync`:
 |---|---|
 | `sync` | Follows GitHub's copy of the checked-out branch: fast-forward, or move to the branch GitHub rebased when every local commit had been pushed, even after a plain `git fetch` |
 | `sync --base` | Merges GitHub's default branch into the work branch |
+| `sync --github` | Merges GitHub's copy of the work branch into it, when each has commits the other lacks |
 | `sync --on <number>` | Merges another open pull request's branch, to build on it |
 | `sync --upstream` | Fast-forwards a fork's default branch to its upstream's |
 | `sync --continue <files>` | Commits a conflicting merge once the files are resolved |
@@ -225,6 +228,8 @@ filed or dismissed, and a cursor before which every tag is handled.
 
 An **idea** is not a finding. `idea file` queues it on the notes branch, and the
 repository's Actions post it to Discussions. A session files one only when you ask.
+`idea comment` queues a comment on a discussion by its number the same way, such as a
+link back to a finding filed after the idea.
 
 ## 6. Forks and their upstream
 

@@ -34,6 +34,7 @@ from domain_model.repository import Repository
 
 from github_workflow.exceptions import (
     ForwardedAnswerMissing,
+    ForwardedAnswerNewer,
     ForwardedAnswerUnreadable,
     ForwardedReadFailed,
     ForwardedReadNotStarted,
@@ -109,6 +110,11 @@ class ForwardedAnswerKey(StrEnum):
     GitHub's answers to its reads.
     """
 
+    FORMAT = "format"
+    """
+    The version of the form the answer is saved in.
+    """
+
 
 @dataclass(frozen=True)
 class ForwardedAnswer(Generic[ReadResult]):
@@ -139,17 +145,27 @@ class ForwardedAnswer(Generic[ReadResult]):
         request.read(recording)
         return cls(request, recording.recording)
 
+    @classproperty
+    def format_version(cls) -> int:
+        """
+        The version of the form :meth:`to_json` saves an answer in, raised whenever
+        that form changes so an answer saved by another version is told apart.
+        """
+        return 1
+
     def to_json(self) -> str:
         """:return: The answer, as the notes branch holds it."""
         return json.dumps(
             {
+                ForwardedAnswerKey.FORMAT: self.format_version,
                 ForwardedAnswerKey.REQUEST: self.request.to_json(),
                 ForwardedAnswerKey.RECORDING: json.loads(self.recording.to_json()),
             }
         )
 
-    @staticmethod
+    @classmethod
     def replay(
+        cls,
         saved: str,
         request_type: type[ForwardedRequest[ReadResult]],
         name: str,
@@ -159,10 +175,14 @@ class ForwardedAnswer(Generic[ReadResult]):
         :param request_type: The kind of request it answers.
         :param name: The answer's file name on the notes branch.
         :return: What the request's reads give, read again from GitHub's answers, or
-            why this session's code cannot read them.
+            why this session's code cannot read them, such as an answer saved in a
+            newer form than it reads.
         """
         data = json.loads(saved)
         subject = request_type.subject
+        saved_format = data.get(ForwardedAnswerKey.FORMAT)
+        if isinstance(saved_format, int) and saved_format > cls.format_version:
+            return ForwardedAnswerNewer(subject, saved_format, cls.format_version)
         if set(data) != set(ForwardedAnswerKey):
             return ForwardedAnswerUnreadable(
                 subject,

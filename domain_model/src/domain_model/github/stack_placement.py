@@ -8,7 +8,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from domain_model.git.revisions import BranchName
-from domain_model.github.exceptions import StackContinuesAboveError
+from domain_model.github.exceptions import (
+    StackBaseNotOpenError,
+    StackContinuesAboveError,
+)
 from domain_model.github.repository_client import StackHost
 from domain_model.github.stack_models import Stack
 from domain_model.github.vocabulary import PullRequestState
@@ -37,11 +40,13 @@ class StackPlacement:
             *above*.
         :raises StackContinuesAboveError: If other open pull requests already sit on
             *below*.
+        :raises StackBaseNotOpenError: If *below* is merged or closed.
 
         .. note:: A stack holding *above* elsewhere is dissolved first, and what was
            below *above* in it made again: GitHub refuses to change the base of a pull
            request in a stack.
         """
+        self.refuse_not_open(below)
         below_branch = self.host.pull_request(below).head.branch
         stack = self.host.containing_stack(below)
         on_top = (
@@ -89,11 +94,22 @@ class StackPlacement:
         :param below: A pull request another is to be put on top of.
         :raises StackContinuesAboveError: If other open pull requests already sit on
             it.
+        :raises StackBaseNotOpenError: If it is merged or closed.
         """
+        self.refuse_not_open(below)
         stack = self.host.containing_stack(below)
         if stack is None:
             return
         self.refuse_open_on_top(below, stack.numbers[stack.numbers.index(below) + 1 :])
+
+    def refuse_not_open(self, below: int) -> None:
+        """
+        :param below: A pull request another is to be put on top of.
+        :raises StackBaseNotOpenError: If it is merged or closed.
+        """
+        state = self.host.pull_request(below).state
+        if state is not PullRequestState.OPEN:
+            raise StackBaseNotOpenError(below, state)
 
     def refuse_open_on_top(self, below: int, on_top: list[int]) -> None:
         """

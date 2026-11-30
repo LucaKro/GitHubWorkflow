@@ -33,6 +33,7 @@ from domain_model.github.repository_client import (
     Reviewer,
     RewritablePullRequests,
 )
+from domain_model.github.review_comments import PullRequestDiff, ReviewLineComment
 from domain_model.github.stack_placement import StackPlacement
 from domain_model.github.vocabulary import PullRequestState
 from domain_model.repository import GitHubAddress, Repository
@@ -66,6 +67,7 @@ from github_workflow.pull_request_description import (
 )
 from github_workflow.push_hook import PushHook
 from github_workflow.remotes import ForkUpstream
+from github_workflow.report_lines import CountedThing
 from github_workflow.settings import WorkflowSettings
 from github_workflow.workflow_step import WorkflowStep
 
@@ -307,13 +309,20 @@ class DescriptionEnding(ABC):
     """
 
     @abstractmethod
-    def append_once(self, body: str, branch: BranchName, base: BranchName) -> str:
+    def append_once(
+        self,
+        body: str,
+        branch: BranchName,
+        base: BranchName,
+        labels: Sequence[str] = (),
+    ) -> str:
         """
         :param body: A pull request's description, which may end with it already.
         :param branch: The pull request's branch.
         :param base: The branch it targets.
+        :param labels: The pull request's labels, none for one yet to be opened.
         :return: The description, ending with it once where a pull request onto that
-            base ends with it; unchanged otherwise.
+            base and so labelled ends with it; unchanged otherwise.
         """
 
 
@@ -698,7 +707,10 @@ class DescriptionRewrite(WorkflowStep):
                 self.body
                 if self.ending is None
                 else self.ending.append_once(
-                    self.body, pull_request.head.branch, pull_request.base
+                    self.body,
+                    pull_request.head.branch,
+                    pull_request.base,
+                    pull_request.labels,
                 )
             )
             self.pull_requests.set_description(self.number, body)
@@ -894,7 +906,7 @@ class PullRequestComment(WorkflowStep):
 class PullRequestReview(WorkflowStep):
     """
     A review, as comments without a verdict, of a pull request of the owner's
-    repository, which the person asked for.
+    repository, which the person asked for: its text, and comments on lines of its diff.
     """
 
     reviewer: Reviewer
@@ -912,9 +924,27 @@ class PullRequestReview(WorkflowStep):
     The review's text.
     """
 
+    line_comments: Sequence[ReviewLineComment] = ()
+    """
+    The comments on lines of the pull request's diff, each opening a review thread.
+    """
+
     def run(self) -> str:
-        url = self.reviewer.submit_review(self.number, self.body)
-        return f"reviewed #{self.number}: {url}"
+        """
+        :raises UncommentableLineError: If a line comment is on a line the diff does
+            not show; nothing is submitted then.
+        """
+        if self.line_comments:
+            diff = PullRequestDiff(self.reviewer.changed_files(self.number))
+            for comment in self.line_comments:
+                diff.check_commentable(comment)
+        url = self.reviewer.submit_review(self.number, self.body, self.line_comments)
+        threads = (
+            f" with {CountedThing.LINE_COMMENT.quantify(len(self.line_comments))}"
+            if self.line_comments
+            else ""
+        )
+        return f"reviewed #{self.number}{threads}: {url}"
 
 
 # %% bringing a branch up to date
@@ -1138,6 +1168,28 @@ class BaseMerge(WorkflowStep):
                 raise StackedBranchMergeError(branch, pull_request.number)
         default = self.policy.remote.branch(self.policy.default_branch)
         return WorkBranchMerge(self.policy).merge(default, default.name)
+
+
+@dataclass(frozen=True)
+class GitHubCopyMerge(WorkflowStep):
+    """
+    GitHub's copy of the checked-out work branch merged into it, bringing the two
+    together when each has commits the other lacks.
+
+    :raises DefaultBranchWriteError: If the default branch is checked out.
+    :raises MergeConflictError: If the merge conflicts.
+    """
+
+    policy: WritePolicy
+    """
+    The checkout, its work branch and the owner's remote.
+    """
+
+    def run(self) -> str:
+        branch = self.policy.work_branch()
+        return WorkBranchMerge(self.policy).merge(
+            self.policy.remote.branch(branch), f"GitHub's copy of {branch}"
+        )
 
 
 @dataclass(frozen=True)

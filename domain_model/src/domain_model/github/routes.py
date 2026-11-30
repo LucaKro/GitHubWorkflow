@@ -99,6 +99,13 @@ class RepositoryRoute:
         """
         return f"{self.pull_request(number)}/reviews"
 
+    def pull_request_files(self, number: int) -> str:
+        """
+        :param number: The pull request's number.
+        :return: Every file it changes, with its diff.
+        """
+        return self.listing(f"{self.pull_request(number)}/files")
+
     def review_comments(self, number: int) -> str:
         """
         :param number: The pull request's number.

@@ -160,3 +160,9 @@ class PythonProjectFile(PathEnumeration):
     """
     Where a project laid out with a source directory keeps its packages.
     """
+
+    VIRTUAL_ENVIRONMENT_SETTINGS = Path("pyvenv.cfg")
+    """
+    The settings at the root of a virtual environment, relative to that root: its
+    presence makes a directory one.
+    """

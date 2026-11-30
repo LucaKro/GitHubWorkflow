@@ -1,0 +1,11 @@
+[
+  {
+    "filename": "src/module.py",
+    "status": "modified",
+    "patch": "@@ -10,4 +10,5 @@ def described():\n kept\n-removed\n+added\n+added too\n kept again\n kept last"
+  },
+  {
+    "filename": "logo.png",
+    "status": "added"
+  }
+]

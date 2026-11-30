@@ -128,6 +128,31 @@ class ConfigurationOptions:
         return False
 
 
+# %% GraphQL documents
+
+
+@dataclass(frozen=True)
+class GraphQLDocumentText:
+    """
+    The text of a GraphQL document sent to GitHub.
+    """
+
+    text: str
+    """
+    The document itself.
+    """
+
+    def reads(self) -> bool:
+        """
+        :return: Whether it is not empty and holds queries alone.
+        """
+        words = set(re.findall(r"[A-Za-z_]+", self.text))
+        written = {GraphQLOperation.MUTATION, GraphQLOperation.SUBSCRIPTION}
+        return not words & written and self.text.lstrip().startswith(
+            ("{", GraphQLOperation.QUERY)
+        )
+
+
 # %% gh
 
 
@@ -210,13 +235,7 @@ class GraphQLCall:
         if fields is None:
             return False
         document = fields.get(GraphQLOperation.QUERY, "")
-        if not document or document.startswith("@"):
-            return False
-        words = set(re.findall(r"[A-Za-z_]+", document))
-        written = {GraphQLOperation.MUTATION, GraphQLOperation.SUBSCRIPTION}
-        return not words & written and document.lstrip().startswith(
-            ("{", GraphQLOperation.QUERY)
-        )
+        return not document.startswith("@") and GraphQLDocumentText(document).reads()
 
 
 @dataclass(frozen=True)

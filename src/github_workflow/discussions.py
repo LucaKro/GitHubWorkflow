@@ -1,12 +1,14 @@
 """
 Discussions posted through the repository's Actions: a session queues each post on the
 notes branch, with the workflow posting it, since a cloud session cannot write
-Discussions itself. Ideas are posted this way, and the session log is kept this way.
+Discussions itself. Ideas and comments on them are posted this way, and the session log
+is kept this way.
 """
 
 from __future__ import annotations
 
 import json
+from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -59,6 +61,11 @@ class DiscussionPostKey(StrEnum):
     The text a comment's discussion is started with when it does not exist yet.
     """
 
+    NUMBER = "number"
+    """
+    The number of the discussion a numbered comment goes on.
+    """
+
 
 class DiscussionPostKind(StrEnum):
     """
@@ -68,6 +75,11 @@ class DiscussionPostKind(StrEnum):
     COMMENT = "comment"
     """
     A comment on the discussion its title names.
+    """
+
+    NUMBERED_COMMENT = "numbered-comment"
+    """
+    A comment on the discussion its number names.
     """
 
 
@@ -85,8 +97,29 @@ class DiscussionTitle(StrEnum):
 # %% posts
 
 
+class QueuedPost(ABC):
+    """
+    Something queued for the posting script to post to the repository's Discussions.
+    """
+
+    @abstractmethod
+    def fields(self) -> dict[DiscussionPostKey, str | int]:
+        """:return: The post's fields, by the key the posting script reads each by."""
+
+    @property
+    @abstractmethod
+    def described(self) -> str:
+        """
+        What the post is, as the line queueing it names it.
+        """
+
+    def to_json(self) -> str:
+        """:return: The post as the posting script reads it."""
+        return json.dumps(self.fields(), indent=2)
+
+
 @dataclass(frozen=True)
-class DiscussionPost:
+class DiscussionPost(QueuedPost):
     """
     One discussion to be posted.
     """
@@ -106,17 +139,16 @@ class DiscussionPost:
     Its text, in Markdown.
     """
 
-    def fields(self) -> dict[DiscussionPostKey, str]:
-        """:return: The post's fields, by the key the posting script reads each by."""
+    def fields(self) -> dict[DiscussionPostKey, str | int]:
         return {
             DiscussionPostKey.CATEGORY: self.category,
             DiscussionPostKey.TITLE: self.title,
             DiscussionPostKey.BODY: self.body,
         }
 
-    def to_json(self) -> str:
-        """:return: The post as the posting script reads it."""
-        return json.dumps(self.fields(), indent=2)
+    @property
+    def described(self) -> str:
+        return f"the discussion {self.title!r} in {self.category}"
 
 
 @dataclass(frozen=True)
@@ -131,12 +163,44 @@ class DiscussionComment(DiscussionPost):
     The text the discussion is started with when it does not exist yet.
     """
 
-    def fields(self) -> dict[DiscussionPostKey, str]:
+    def fields(self) -> dict[DiscussionPostKey, str | int]:
         return {
             **super().fields(),
             DiscussionPostKey.KIND: DiscussionPostKind.COMMENT,
             DiscussionPostKey.INTRODUCTION: self.introduction,
         }
+
+    @property
+    def described(self) -> str:
+        return f"a comment on the discussion {self.title!r}"
+
+
+@dataclass(frozen=True)
+class NumberedDiscussionComment(QueuedPost):
+    """
+    A comment on the discussion :attr:`number` names.
+    """
+
+    number: int
+    """
+    The discussion's number.
+    """
+
+    body: str
+    """
+    The comment's text, in Markdown.
+    """
+
+    def fields(self) -> dict[DiscussionPostKey, str | int]:
+        return {
+            DiscussionPostKey.KIND: DiscussionPostKind.NUMBERED_COMMENT,
+            DiscussionPostKey.NUMBER: self.number,
+            DiscussionPostKey.BODY: self.body,
+        }
+
+    @property
+    def described(self) -> str:
+        return f"a comment on discussion #{self.number}"
 
 
 @dataclass(frozen=True)
@@ -151,9 +215,9 @@ class DiscussionPosting:
     The notes branch, which carries the posts and the workflow.
     """
 
-    def queue(self, post: DiscussionPost) -> None:
+    def queue(self, post: QueuedPost) -> None:
         """
-        :param post: The discussion to post, after those queued before it.
+        :param post: What to post, after those queued before it.
         """
         workflow = NotesBranchWorkflow.POSTING.files(
             self.notes.branch.name,
@@ -167,7 +231,7 @@ class DiscussionPosting:
                     / NotesBranch.queued_file_name(): post.to_json()
                 }
             ).combine(workflow),
-            f"Queue the discussion {post.title!r}",
+            f"Queue {post.described}",
         )
 
 
@@ -175,9 +239,9 @@ class DiscussionPosting:
 
 
 @dataclass(frozen=True)
-class IdeaFiling(WorkflowStep):
+class DiscussionQueueing(WorkflowStep, ABC):
     """
-    An idea, not a finding, queued to be posted to the repository's Discussions.
+    A post queued to be posted to the repository's Discussions.
     """
 
     discussions: RepositoryDiscussions
@@ -195,9 +259,9 @@ class IdeaFiling(WorkflowStep):
     The repository whose Discussions it is posted to.
     """
 
-    post: DiscussionPost
+    post: QueuedPost
     """
-    The idea.
+    What is posted.
     """
 
     def run(self) -> str:
@@ -208,10 +272,34 @@ class IdeaFiling(WorkflowStep):
             raise DiscussionsDisabledError(self.repository)
         self.posting.queue(self.post)
         return (
-            f"queued the idea {self.post.title!r} for the {self.post.category} "
-            f"discussions of {self.repository}; the repository's Actions post it "
-            f"within a minute or two, as github-actions[bot]"
+            f"queued {self.post.described} for the discussions of {self.repository}; "
+            f"the repository's Actions post it within a minute or two, as "
+            f"github-actions[bot]"
         )
+
+
+@dataclass(frozen=True)
+class IdeaFiling(DiscussionQueueing):
+    """
+    An idea, not a finding, queued to be posted to the repository's Discussions.
+    """
+
+    post: DiscussionPost
+    """
+    The idea.
+    """
+
+
+@dataclass(frozen=True)
+class IdeaCommenting(DiscussionQueueing):
+    """
+    A comment on an idea, or any other discussion, queued to be posted to it.
+    """
+
+    post: NumberedDiscussionComment
+    """
+    The comment.
+    """
 
 
 # %% the session log

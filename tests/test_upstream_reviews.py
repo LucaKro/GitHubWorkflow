@@ -31,6 +31,7 @@ from domain_model.locations import PathEnumeration
 from domain_model.repository import Repository
 
 from github_workflow.exceptions import (
+    ForwardedAnswerNewer,
     ForwardedAnswerUnreadable,
     ForwardedReadFailed,
     ForwardedReadNotStarted,
@@ -232,6 +233,20 @@ def test_an_answer_saved_in_the_old_form_is_unavailable() -> None:
 
     assert isinstance(unavailable, ForwardedAnswerUnreadable)
     assert unavailable.recorder is None
+
+
+def test_an_answer_saved_in_a_newer_form_asks_for_an_update() -> None:
+    saved = json.loads(ForwardedAnswer(request(), recorded_answers()).to_json())
+    newer = ForwardedAnswer.format_version + 1
+    saved[ForwardedAnswerKey.FORMAT] = newer
+
+    unavailable = ForwardedAnswer.replay(
+        json.dumps(saved), UpstreamReviewRequest, "1.json"
+    )
+
+    assert unavailable == ForwardedAnswerNewer(
+        UpstreamReviewRequest.subject, newer, ForwardedAnswer.format_version
+    )
 
 
 # %% asking through the notes branch

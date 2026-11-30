@@ -479,6 +479,12 @@ class RestJSONKey(StrEnum):
     PARENT = "parent"
     BRANCH = "branch"
     TYPE = "type"
+    SIDE = "side"
+    START_LINE = "start_line"
+    START_SIDE = "start_side"
+    COMMENTS = "comments"
+    FILENAME = "filename"
+    PATCH = "patch"
 
 
 # %% issues and workflow runs

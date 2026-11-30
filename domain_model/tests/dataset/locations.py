@@ -83,6 +83,13 @@ class DatasetLocation(PathEnumeration):
     The stack found by pull request, its bottom pull request merged.
     """
 
+    PULL_REQUEST_FILES = DIRECTORY / "api" / "pull-request-files.json"
+    """
+    GitHub's page of the files a pull request changes: ``src/module.py``, whose one hunk
+    starts at line 10 on both sides, removes a line and adds two, and ``logo.png``,
+    whose diff GitHub does not show.
+    """
+
     GRAPHQL_DATA = DIRECTORY / "api" / "graphql-data.json"
     """
     A GraphQL answer carrying data.
@@ -277,6 +284,18 @@ class DatasetLocation(PathEnumeration):
     FAILING_TEST_FILE = DIRECTORY / "pytest" / "failing_case.py"
     """
     A test file whose one test fails.
+    """
+
+    INHERITED_MODULE_DIRECTORY = DIRECTORY / "pytest" / "inherited"
+    """
+    A directory holding a module no test run imports unless it is on the module search
+    path.
+    """
+
+    SEARCH_PATH_TEST_FILE = DIRECTORY / "pytest" / "search_path_case.py"
+    """
+    A test file whose one test passes only when the module in
+    :attr:`INHERITED_MODULE_DIRECTORY` cannot be imported.
     """
 
     CONVERSATION_PULL_REQUEST = DIRECTORY / "conversations" / "pull-request.json"

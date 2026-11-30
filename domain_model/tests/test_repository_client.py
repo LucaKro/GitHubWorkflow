@@ -21,6 +21,7 @@ from domain_model.github.issue_models import Issue, IssueComment, LabelEvent
 from domain_model.github.labels import GitHubLabel
 from domain_model.github.replayed_api import RecordedAnswer, ReplayedApi
 from domain_model.github.repository_client import GitHubRepository
+from domain_model.github.review_comments import ReviewLineComment
 from domain_model.github.routes import RepositoryRoute
 from domain_model.locations import IssueTemplateLocation
 from domain_model.github.vocabulary import (
@@ -644,6 +645,38 @@ def test_a_review_is_submitted_as_comments_without_a_verdict():
             submission,
             {RestJSONKey.BODY: "Reads well.", RestJSONKey.EVENT: ReviewEvent.COMMENT},
         )
+    ]
+
+
+def test_a_review_s_line_comments_are_submitted_with_it():
+    submission = f"/{ROUTE.review_submission(9)}"
+    answers = {
+        ("POST", submission): RecordedAnswer(
+            HTTPStatus.OK, json.dumps({RestJSONKey.HTML_URL: "https://review"})
+        )
+    }
+    comment = ReviewLineComment("src/module.py", 11, "Name it.")
+
+    with ReplayedApi(answers) as api:
+        client(api).submit_review(9, "Reads well.", [comment])
+
+    assert api.sent[0].payload[RestJSONKey.COMMENTS] == [comment.to_json()]
+
+
+def test_the_files_a_pull_request_changes_are_read_with_their_diffs():
+    listing = f"/{ROUTE.pull_request_files(9)}"
+    answers = {
+        ("GET", listing): RecordedAnswer.from_file(
+            HTTPStatus.OK, DatasetLocation.PULL_REQUEST_FILES
+        )
+    }
+
+    with ReplayedApi(answers) as api:
+        files = client(api).changed_files(9)
+
+    assert [changed.path for changed in files] == [
+        entry[RestJSONKey.FILENAME]
+        for entry in json.loads(DatasetLocation.PULL_REQUEST_FILES.read_text())
     ]
 
 

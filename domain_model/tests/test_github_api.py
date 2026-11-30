@@ -19,7 +19,7 @@ from domain_model.github.exceptions import (
     GraphQLErrorsReturned,
 )
 from domain_model.github.replayed_api import RecordedAnswer, ReplayedApi
-from domain_model.github.vocabulary import PullRequestJSONKey
+from domain_model.github.vocabulary import GraphQLDocument, PullRequestJSONKey
 from domain_model.repository import Repository
 
 from .dataset.locations import DatasetLocation
@@ -287,3 +287,38 @@ def test_a_job_log_is_followed_to_storage_without_the_token():
 
     assert log == DatasetLocation.JOB_LOG.read_text()
     assert storage.sent[0].authorization is None
+
+
+# %% which requests write
+
+
+@pytest.mark.parametrize(
+    "document, writes",
+    [
+        (GraphQLDocument.DISCUSSION_SEARCH_PAGE, False),
+        (GraphQLDocument.RESOLVE_REVIEW_THREAD, True),
+    ],
+    ids=["query", "mutation"],
+)
+def test_a_graphql_request_writes_when_its_document_does(
+    document: GraphQLDocument, writes: bool
+) -> None:
+    answers = {
+        ("POST", "/graphql"): RecordedAnswer.from_file(
+            HTTPStatus.OK, DatasetLocation.GRAPHQL_DATA
+        )
+    }
+
+    with ReplayedApi(answers) as api:
+        GitHubApi(TOKEN, api.url).execute(document.read(), {})
+
+    assert api.sent[0].writes() is writes
+
+
+def test_a_rest_request_writes_unless_it_gets() -> None:
+    with ReplayedApi() as api:
+        client = GitHubApi(TOKEN, api.url)
+        client.attempt("GET", "repos/an-owner/a-repository", None)
+        client.attempt("POST", "repos/an-owner/a-repository/issues", {})
+
+    assert [sent.writes() for sent in api.sent] == [False, True]

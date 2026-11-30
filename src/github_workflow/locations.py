@@ -91,6 +91,11 @@ class NotesFile(PathEnumeration):
     The mutation the posting script comments on a discussion with.
     """
 
+    NUMBER_QUERY = SCRIPTS_DIRECTORY / "find-numbered-discussion.graphql"
+    """
+    The query the posting script finds a discussion by its number with.
+    """
+
     UPSTREAM_REVIEW_REQUESTS = Path("upstream-review-requests")
     """
     The directory holding a session's requests for the reviews of a pull request opened
@@ -219,6 +224,11 @@ class WorkflowTemplate(PathEnumeration):
     COMMENT_QUERY = DIRECTORY / "add_discussion_comment.graphql"
     """
     The mutation commenting on a discussion.
+    """
+
+    NUMBER_QUERY = DIRECTORY / "find_numbered_discussion.graphql"
+    """
+    The query finding a discussion by its number.
     """
 
     FORWARDED_READ_WORKFLOW = DIRECTORY / "answer_forwarded_reads.yml"

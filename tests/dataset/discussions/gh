@@ -3,13 +3,15 @@
 # line and an end-of-call line after the call, in GH_CALLS. Answers the categories query
 # with GH_CATEGORIES and the discussions query with GH_DISCUSSIONS, a create with the new
 # discussion's id or address, as its --jq filter asks, unless its title is
-# GH_REFUSED_TITLE, and a comment with the comment's address.
+# GH_REFUSED_TITLE, a discussion looked up by its number with the id D_numbered, and a
+# comment with the comment's address.
 set -euo pipefail
 printf '%s\n' "$@" "--- end of call ---" >>"${GH_CALLS}"
 for argument in "$@"; do
   case "${argument}" in
     query=@*categories*) cat "${GH_CATEGORIES}"; exit 0 ;;
     query=@*find-discussions*) cat "${GH_DISCUSSIONS}"; exit 0 ;;
+    query=@*find-numbered-discussion*) echo "D_numbered"; exit 0 ;;
     query=@*add-discussion-comment*) echo "https://github.com/discussions/1#comment"; exit 0 ;;
     title="${GH_REFUSED_TITLE:-}") echo "GraphQL: refused" >&2; exit 1 ;;
     *.discussion.id) echo "D_created"; exit 0 ;;

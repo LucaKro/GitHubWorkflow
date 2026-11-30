@@ -84,6 +84,11 @@ class PostingPlaceholder(Placeholder):
     The mutation commenting on a discussion.
     """
 
+    NUMBER_QUERY = auto()
+    """
+    The query finding a discussion by its number.
+    """
+
 
 class ForwardedReadPlaceholder(Placeholder):
     """
@@ -233,6 +238,11 @@ class NotesBranchWorkflow(Enum):
                 WorkflowTemplate.COMMENT_QUERY,
                 NotesFile.COMMENT_QUERY,
                 PostingPlaceholder.COMMENT_QUERY,
+            ),
+            CarriedFile(
+                WorkflowTemplate.NUMBER_QUERY,
+                NotesFile.NUMBER_QUERY,
+                PostingPlaceholder.NUMBER_QUERY,
             ),
         ),
     )

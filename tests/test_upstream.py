@@ -751,6 +751,27 @@ def test_a_suggestion_amid_a_description_moves_to_its_end() -> None:
     assert rewritten.index("After the review.") < rewritten.index(command)
 
 
+def test_a_pull_request_open_upstream_ends_with_the_command_updating_it() -> None:
+    suggestion = suggestion_on(ForkInMemory())
+    default = RepositoriesByOwner.default_branch
+    opening = suggestion.append_once("What the change does.", "feature", default)
+
+    described = suggestion.append_once(
+        opening, "feature", default, [UpstreamLabel.OPENED_UPSTREAM]
+    )
+
+    opening_command = UpstreamSuggestion.opening_command(
+        ScratchGitHub.owned, "feature", None
+    )
+    updating_command = UpstreamSuggestion.updating_command(
+        ScratchGitHub.owned, "feature"
+    )
+    assert (f"{opening_command}\n" in described, described.count(updating_command)) == (
+        False,
+        1,
+    )
+
+
 def test_a_draft_on_a_repository_that_is_no_fork_suggests_nothing() -> None:
     described = suggestion_on(ForkInMemory(forked_from=None)).append_once(
         "What the change does.", "feature", RepositoriesByOwner.default_branch
