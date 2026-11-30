@@ -135,6 +135,11 @@ class ForkInMemory(ProposingFork):
     Each pull request labelled, with the complete label set it was given.
     """
 
+    descriptions: dict[int, str] = field(default_factory=dict)
+    """
+    The description last written on each pull request.
+    """
+
     def fork_branch_pull_requests(
         self, owner: str, branch: BranchName
     ) -> list[RestPullRequest]:
@@ -165,6 +170,9 @@ class ForkInMemory(ProposingFork):
 
     def replace_labels(self, number: int, labels: Sequence[str]) -> None:
         self.label_sets.append((number, list(labels)))
+
+    def set_description(self, number: int, body: str) -> None:
+        self.descriptions[number] = body
 
     def labels(self) -> set[str]:
         return set(self.carried)
@@ -242,6 +250,22 @@ def test_the_fork_s_pull_request_is_labelled_as_opened_upstream() -> None:
     proposal(fork, upstream).run()
 
     assert fork.label_sets == [(3, [UpstreamLabel.OPENED_UPSTREAM])]
+
+
+def test_the_fork_s_pull_request_then_ends_with_the_command_updating_upstream() -> None:
+    described = suggestion_on(ForkInMemory()).append_once(
+        "What the change does.", "feature", RepositoriesByOwner.default_branch
+    )
+    fork = ForkInMemory([replace(pull_request(3, "feature"), body=described)])
+    upstream = ForkInMemory(forked_from=None)
+
+    proposal(fork, upstream).run()
+
+    assert fork.descriptions == {
+        3: UpstreamSuggestion.append_updating_command(
+            "What the change does.", ScratchGitHub.owned, "feature"
+        )
+    }
 
 
 def test_the_fork_s_other_labels_are_kept() -> None:

@@ -11,7 +11,10 @@ from enum import StrEnum
 from typing import Any
 
 from domain_model.class_property import classproperty
-from domain_model.github.exceptions import UncommentableLineError
+from domain_model.github.exceptions import (
+    MalformedLineCommentError,
+    UncommentableLineError,
+)
 from domain_model.github.vocabulary import JSONModel, RestJSONKey
 
 # %% the side of the diff
@@ -74,14 +77,47 @@ class ReviewLineComment(JSONModel):
         """
         :param data: A comment, in the shape GitHub's request for a review takes it.
         :return: The comment.
+        :raises MalformedLineCommentError: If a field is missing or of the wrong kind,
+            or the range ends before it starts.
         """
+        if not isinstance(data, dict):
+            raise MalformedLineCommentError("it is no object")
+        for key in (RestJSONKey.PATH, RestJSONKey.BODY):
+            if not isinstance(data.get(key), str):
+                raise MalformedLineCommentError(f"{key} is no text")
+        line = data.get(RestJSONKey.LINE)
+        start_line = data.get(RestJSONKey.START_LINE)
+        for key, number in (
+            (RestJSONKey.LINE, line),
+            (RestJSONKey.START_LINE, start_line),
+        ):
+            if not cls.is_line_number(number, optional=key is RestJSONKey.START_LINE):
+                raise MalformedLineCommentError(f"{key} is no line number")
+        if start_line is not None and start_line >= line:
+            raise MalformedLineCommentError(
+                f"{RestJSONKey.START_LINE} is not before {RestJSONKey.LINE}"
+            )
+        side = data.get(RestJSONKey.SIDE, DiffSide.RIGHT)
+        if side not in tuple(DiffSide):
+            raise MalformedLineCommentError(f"{RestJSONKey.SIDE} is neither side")
         return cls(
             data[RestJSONKey.PATH],
-            data[RestJSONKey.LINE],
+            line,
             data[RestJSONKey.BODY],
-            DiffSide(data.get(RestJSONKey.SIDE, DiffSide.RIGHT)),
-            data.get(RestJSONKey.START_LINE),
+            DiffSide(side),
+            start_line,
         )
+
+    @staticmethod
+    def is_line_number(value: Any, optional: bool) -> bool:
+        """
+        :param value: What a comment gives as a line.
+        :param optional: Whether it may be left out.
+        :return: Whether it is a positive whole number, or left out where it may be.
+        """
+        if value is None:
+            return optional
+        return type(value) is int and value > 0
 
     def to_json(self) -> dict[str, Any]:
         """:return: The comment, as GitHub's request for a review takes it."""

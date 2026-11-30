@@ -1255,6 +1255,9 @@ def answer_as_a_fork(api: ReplayedApi, settings: WorkflowSettings) -> Repository
     api.answers[("POST", f"/{fork.issue_comments(3)}")] = RecordedAnswer(
         HTTPStatus.CREATED, json.dumps({RestJSONKey.HTML_URL: "https://github.com/c"})
     )
+    api.answers[("PATCH", f"/{fork.pull_request(3)}")] = RecordedAnswer(
+        HTTPStatus.OK, "{}"
+    )
     api.answers[("GET", f"/{fork.listing(fork.labels)}")] = RecordedAnswer(
         HTTPStatus.OK, "[]"
     )
@@ -1287,6 +1290,7 @@ def test_the_person_opens_the_fork_s_pull_request_upstream(
     assert non_reads(github) == [
         ("POST", f"/{RepositoryRoute(upstream).pull_requests}"),
         ("POST", f"/{fork_route.issue_comments(3)}"),
+        ("PATCH", f"/{fork_route.pull_request(3)}"),
         ("POST", f"/{fork_route.labels}"),
         ("PUT", f"/{fork_route.issue_labels(3)}"),
     ]

@@ -224,7 +224,8 @@ class PushRefusedError(DataclassException, RuntimeError):
 @dataclass
 class BranchNotPushedError(DataclassException, RuntimeError):
     """
-    Raised when a pull request is asked for a branch GitHub does not have.
+    Raised when a pull request is asked for, or GitHub's copy is to be merged, of a
+    branch GitHub does not have.
     """
 
     branch: BranchName
@@ -261,6 +262,32 @@ class UnpushedCommitsError(DataclassException, RuntimeError):
             f"Run `{RunnableCommand.SYNC.usage(CommandOption.GITHUB)}` to merge "
             "GitHub's copy into it, or ask the person running the tool how else to "
             "bring the two together."
+        )
+
+
+@dataclass
+class GitHubCopyRewrittenError(DataclassException, RuntimeError):
+    """
+    Raised when GitHub's copy of a branch lacks commits the branch took from it, as
+    after a rebase, while the branch has commits GitHub lacks.
+    """
+
+    branch: BranchName
+    """
+    The branch.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"GitHub's copy of {self.branch} was rewritten, as a rebase does, and "
+            f"{self.branch} has commits it lacks; merging it would bring in the "
+            "rewritten commits beside the old ones"
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "Ask the person running the tool how to bring the two together, such as "
+            "moving the branch to GitHub's copy and making the local commits again."
         )
 
 
@@ -811,7 +838,7 @@ class MissingArgumentFileError(DataclassException, FileNotFoundError):
 @dataclass
 class LineCommentsUnreadableError(DataclassException, ValueError):
     """
-    Raised when the file of a review's line comments is no JSON list of comments.
+    Raised when the file of a review's line comments holds no JSON list.
     """
 
     file: Path

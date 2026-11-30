@@ -370,6 +370,27 @@ class UnreadableRecordingError(DataclassException, ValueError):
 
 
 @dataclass
+class MalformedLineCommentError(DataclassException, ValueError):
+    """
+    Raised when a review's line comment is not in the shape GitHub takes one in.
+    """
+
+    problem: str
+    """
+    What is wrong with it.
+    """
+
+    def error_message(self) -> str:
+        return f"a line comment is malformed: {self.problem}"
+
+    def suggest_correction(self) -> str:
+        return (
+            "Give each comment path and body as text, line as a positive number, and "
+            "optionally start_line before it and side as RIGHT or LEFT."
+        )
+
+
+@dataclass
 class UncommentableLineError(DataclassException, ValueError):
     """
     Raised when a review is to comment on a line its pull request's diff does not show,

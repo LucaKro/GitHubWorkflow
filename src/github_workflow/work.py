@@ -18,10 +18,11 @@ from domain_model.git.remotes import (
     ProposedPush,
     Remote,
     RemoteBranch,
+    RemoteTrackingBranch,
     RepositoryBranch,
     UnconfiguredRemote,
 )
-from domain_model.git.revisions import BranchName, LocalBranch
+from domain_model.git.revisions import BranchName, Commit, LocalBranch
 from domain_model.git.working_tree import WorkingTree
 from domain_model.github.repository_client import (
     BranchStacks,
@@ -43,6 +44,7 @@ from github_workflow.command_line import RunnableCommand
 from github_workflow.exceptions import (
     BranchDeletedFromGitHubError,
     BranchNotPushedError,
+    GitHubCopyRewrittenError,
     ConflictMarkersLeftError,
     DetachedHeadError,
     DraftUnfinishedError,
@@ -959,6 +961,9 @@ class BranchSync(WorkflowStep):
     :raises BranchDeletedFromGitHubError: If GitHub had the branch and no longer has it.
     :raises GitCommandFailed: If GitHub cannot be reached, or the fetch fails although
         GitHub has the branch.
+    :raises UnpushedCommitsError: If each has commits the other lacks, local ones never
+        pushed.
+    :raises GitHubCopyRewrittenError: If so, and GitHub's copy was rewritten besides.
     """
 
     policy: WritePolicy
@@ -1000,14 +1005,13 @@ class BranchSync(WorkflowStep):
             return f"{name} fast-forwarded to GitHub's"
         if on_github.is_contained_in(local):
             return f"{name} is ahead of GitHub's: push it"
-        seen = [
-            *([] if last_seen is None else [last_seen]),
-            *tracking.recorded_commits(),
-        ]
-        if not any(local.is_contained_in(commit) for commit in seen):
-            raise UnpushedCommitsError(name)
-        tree.reset_kept(on_github)
-        return f"{name} moved to the branch GitHub rebased"
+        diverged = DivergedBranch.from_tracking(local, tracking, last_seen)
+        if diverged.was_pushed():
+            tree.reset_kept(on_github)
+            return f"{name} moved to the branch GitHub rebased"
+        if diverged.rewritten_on_github():
+            raise GitHubCopyRewrittenError(name)
+        raise UnpushedCommitsError(name)
 
     def was_on_github(self, branch: RemoteBranch) -> bool:
         """
@@ -1171,12 +1175,77 @@ class BaseMerge(WorkflowStep):
 
 
 @dataclass(frozen=True)
+class DivergedBranch:
+    """
+    A branch and GitHub's copy of it, each with commits the other lacks.
+    """
+
+    local: Commit
+    """
+    Where the branch is.
+    """
+
+    on_github: Commit
+    """
+    Where GitHub's copy is, fetched.
+    """
+
+    seen: list[Commit]
+    """
+    Every commit the branch's remote-tracking branch was at, as far as the checkout
+    recorded.
+    """
+
+    @classmethod
+    def from_tracking(
+        cls,
+        local: Commit,
+        tracking: RemoteTrackingBranch,
+        last_seen: Commit | None,
+    ) -> DivergedBranch:
+        """
+        :param local: Where the branch is.
+        :param tracking: Its remote-tracking branch, just fetched.
+        :param last_seen: Where that was before the fetch, ``None`` where it was not.
+        :return: The branch and GitHub's copy, with every commit the remote-tracking
+            branch was at.
+        """
+        seen = [
+            *([] if last_seen is None else [last_seen]),
+            *tracking.recorded_commits(),
+        ]
+        return cls(local, tracking.commit(), seen)
+
+    def was_pushed(self) -> bool:
+        """
+        :return: Whether every commit of the branch was on GitHub once, so its copy
+            there replaced them, as a rebase on GitHub does.
+        """
+        return any(self.local.is_contained_in(commit) for commit in self.seen)
+
+    def rewritten_on_github(self) -> bool:
+        """
+        :return: Whether GitHub's copy lacks a commit the branch took from it, as after
+            a rebase, so merging it would bring in rewritten commits beside the old
+            ones.
+        """
+        return any(
+            commit.is_contained_in(self.local)
+            and not commit.is_contained_in(self.on_github)
+            for commit in self.seen
+        )
+
+
+@dataclass(frozen=True)
 class GitHubCopyMerge(WorkflowStep):
     """
     GitHub's copy of the checked-out work branch merged into it, bringing the two
-    together when each has commits the other lacks.
+    together when someone else added commits to it on GitHub.
 
     :raises DefaultBranchWriteError: If the default branch is checked out.
+    :raises BranchNotPushedError: If GitHub does not have the branch.
+    :raises GitHubCopyRewrittenError: If GitHub's copy lacks a commit the branch took
+        from it, as after a rebase; nothing is merged then.
     :raises MergeConflictError: If the merge conflicts.
     """
 
@@ -1187,8 +1256,20 @@ class GitHubCopyMerge(WorkflowStep):
 
     def run(self) -> str:
         branch = self.policy.work_branch()
+        remote_branch = self.policy.remote.branch(branch)
+        tracking = remote_branch.tracking_branch
+        last_seen = tracking.commit_or_none()
+        fetched = remote_branch.fetch()
+        if not fetched.succeeded and remote_branch.exists():
+            fetched.raise_if_failed()
+        if not fetched.succeeded:
+            raise BranchNotPushedError(branch)
+        local = self.policy.checkout.working_tree.head()
+        diverged = DivergedBranch.from_tracking(local, tracking, last_seen)
+        if diverged.rewritten_on_github():
+            raise GitHubCopyRewrittenError(branch)
         return WorkBranchMerge(self.policy).merge(
-            self.policy.remote.branch(branch), f"GitHub's copy of {branch}"
+            remote_branch, f"GitHub's copy of {branch}"
         )
 
 

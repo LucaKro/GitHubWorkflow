@@ -114,6 +114,7 @@ from github_workflow.work import (
     DescribedRewrite,
     DescriptionRewrite,
     DraftOpening,
+    GitHubCopyMerge,
     MergeAbort,
     MergeCompletion,
     NotesSaving,
@@ -780,7 +781,8 @@ class ReviewSubmitStep(CommandStep):
         """
         :return: The comments the file ``--comments-file`` lists, none without one.
         :raises MissingArgumentFileError: If the file does not exist.
-        :raises LineCommentsUnreadableError: If it is no JSON list of comments.
+        :raises LineCommentsUnreadableError: If it is no JSON list.
+        :raises MalformedLineCommentError: If an entry is no comment GitHub takes.
         """
         file = self.arguments.comments_file
         if file is None:
@@ -791,9 +793,11 @@ class ReviewSubmitStep(CommandStep):
         )
         try:
             listed = json.loads(text)
-            return [ReviewLineComment.from_json(entry) for entry in listed]
-        except (KeyError, TypeError, ValueError) as unreadable:
+        except json.JSONDecodeError as unreadable:
             raise LineCommentsUnreadableError(file, str(unreadable)) from unreadable
+        if not isinstance(listed, list):
+            raise LineCommentsUnreadableError(file, "it holds no list")
+        return [ReviewLineComment.from_json(entry) for entry in listed]
 
 
 @dataclass(frozen=True)

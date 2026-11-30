@@ -9,7 +9,10 @@ import json
 
 import pytest
 
-from domain_model.github.exceptions import UncommentableLineError
+from domain_model.github.exceptions import (
+    MalformedLineCommentError,
+    UncommentableLineError,
+)
 from domain_model.github.review_comments import (
     ChangedFile,
     DiffSide,
@@ -107,3 +110,46 @@ def test_a_comment_without_a_side_is_on_the_head_s_version() -> None:
     )
 
     assert comment.side is DiffSide.RIGHT
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {RestJSONKey.PATH: "a.py", RestJSONKey.LINE: "2", RestJSONKey.BODY: "Why?"},
+        {RestJSONKey.PATH: "a.py", RestJSONKey.LINE: True, RestJSONKey.BODY: "Why?"},
+        {RestJSONKey.PATH: "a.py", RestJSONKey.LINE: 0, RestJSONKey.BODY: "Why?"},
+        {RestJSONKey.PATH: "a.py", RestJSONKey.LINE: 2},
+        {
+            RestJSONKey.PATH: "a.py",
+            RestJSONKey.LINE: 2,
+            RestJSONKey.START_LINE: 3,
+            RestJSONKey.BODY: "Why?",
+        },
+        {
+            RestJSONKey.PATH: "a.py",
+            RestJSONKey.LINE: 2,
+            RestJSONKey.START_LINE: 2,
+            RestJSONKey.BODY: "Why?",
+        },
+        {
+            RestJSONKey.PATH: "a.py",
+            RestJSONKey.LINE: 2,
+            RestJSONKey.SIDE: "MIDDLE",
+            RestJSONKey.BODY: "Why?",
+        },
+        ["a.py", 2, "Why?"],
+    ],
+    ids=[
+        "line as text",
+        "line as a truth value",
+        "line zero",
+        "no body",
+        "range ending before it starts",
+        "range of one line",
+        "no such side",
+        "no object",
+    ],
+)
+def test_a_comment_github_would_not_take_is_refused_when_read(data: object) -> None:
+    with pytest.raises(MalformedLineCommentError):
+        ReviewLineComment.from_json(data)

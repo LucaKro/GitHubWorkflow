@@ -170,6 +170,7 @@ def run_posting_workflow(
     tmp_path: Path,
     refused_title: str = "",
     discussions: DiscussionDataset = DiscussionDataset.NO_DISCUSSIONS,
+    unknown_number: int | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], str]:
     """
     Run the posting workflow's script as a push of the notes branch runs it: in a
@@ -181,6 +182,7 @@ def run_posting_workflow(
     :param tmp_path: Where the stand-in ``gh`` records its calls.
     :param refused_title: The title of a post GitHub refuses to create.
     :param discussions: GitHub's answer listing a category's discussions.
+    :param unknown_number: The number of a discussion GitHub does not have, if any.
     :return: The finished script, and the stand-in's record of its calls.
     """
     runner = repositories.clone(url, "actions-runner").git
@@ -211,6 +213,7 @@ def run_posting_workflow(
             "GH_CATEGORIES": str(DiscussionDataset.CATEGORIES.value),
             "GH_REFUSED_TITLE": refused_title,
             "GH_DISCUSSIONS": str(discussions.value),
+            "GH_UNKNOWN_NUMBER": "" if unknown_number is None else str(unknown_number),
         },
     )
     return finished, calls.read_text()
@@ -485,6 +488,23 @@ def test_the_workflow_comments_on_the_discussion_numbered(
         ["discussionId=D_numbered"],
         [],
     )
+
+
+def test_a_comment_on_a_discussion_github_lacks_is_dropped_and_the_run_fails(
+    repositories: RepositoriesByOwner,
+    owned_url: str,
+    settings: WorkflowSettings,
+    tmp_path: Path,
+) -> None:
+    notes = clone_notes_branch(repositories, owned_url, settings)
+    DiscussionPosting(notes).queue(NumberedDiscussionComment(999, "A comment."))
+    DiscussionPosting(notes).queue(idea("Posted", DefaultDiscussionCategory.IDEAS))
+
+    finished, _ = run_posting_workflow(
+        repositories, owned_url, settings, tmp_path, unknown_number=999
+    )
+
+    assert (finished.returncode != 0, queued_posts(notes)) == (True, [])
 
 
 # %% the session log

@@ -794,14 +794,15 @@ class UpstreamIssueTracker(Commenter, IssueOpener, IssueTemplateSource, ABC):
 class ProposingFork(
     UpstreamRepository,
     ForkedRepository,
-    LabelWriter,
+    PullRequestWriter,
     ForkCommenter,
     RepositoryLabels,
     ABC,
 ):
     """
     A fork, as far as proposing its pull requests upstream goes: its pull requests and
-    default branch, what it was forked from, and commenting on and labelling them.
+    default branch, what it was forked from, and commenting on, labelling and
+    describing them.
     """
 
 

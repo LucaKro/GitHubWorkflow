@@ -51,6 +51,7 @@ from github_workflow.exceptions import (
     DefaultBranchWriteError,
     DetachedHeadError,
     DraftUnfinishedError,
+    GitHubCopyRewrittenError,
     MergeConflictError,
     MissingWhyError,
     MergeInProgressError,
@@ -812,6 +813,48 @@ def test_a_branch_diverged_from_github_s_takes_in_github_s_commits(
         local_commit,
         on_github,
     ]
+
+
+def rebase_on_github(repositories: RepositoriesByOwner, owned_url: str) -> None:
+    """
+    Rewrite the work branch's commit on GitHub, as GitHub's *Rebase stack* does.
+    """
+    rebaser = repositories.clone(owned_url, "rebaser").git
+    rebaser.run("switch", "--quiet", "feature")
+    rebaser.run("commit", "--quiet", "--amend", "--message", "Rebased")
+    rebaser.run("push", "--quiet", "--force", "origin", "feature")
+
+
+def test_a_branch_with_unpushed_commits_github_rebased_is_refused_as_rewritten(
+    work: WritePolicy, repositories: RepositoriesByOwner, owned_url: str
+) -> None:
+    rebase_on_github(repositories, owned_url)
+    CommitWork(work, "Add b", [write(work.checkout, "b.txt")]).run()
+
+    with pytest.raises(GitHubCopyRewrittenError):
+        BranchSync(work, PullRequestsFromBranchesInMemory()).run()
+
+
+def test_a_rebased_copy_on_github_is_not_merged_in(
+    work: WritePolicy, repositories: RepositoriesByOwner, owned_url: str
+) -> None:
+    rebase_on_github(repositories, owned_url)
+    CommitWork(work, "Add b", [write(work.checkout, "b.txt")]).run()
+    before = work.checkout.git.run("rev-parse", "HEAD")
+
+    with pytest.raises(GitHubCopyRewrittenError):
+        GitHubCopyMerge(work).run()
+
+    assert work.checkout.git.run("rev-parse", "HEAD") == before
+
+
+def test_a_branch_github_does_not_have_has_no_copy_to_merge(
+    work: WritePolicy,
+) -> None:
+    BranchStart(work, BranchName("unpushed")).run()
+
+    with pytest.raises(BranchNotPushedError):
+        GitHubCopyMerge(work).run()
 
 
 def test_a_branch_deleted_from_github_is_not_reported_as_never_pushed(

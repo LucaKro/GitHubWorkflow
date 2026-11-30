@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from domain_model.github.exceptions import MalformedLineCommentError
 from domain_model.github.review_comments import ReviewLineComment
 from domain_model.locations import PathEnumeration
 
@@ -31,6 +33,9 @@ from github_workflow.findings import Priority
 from github_workflow.markers import WorkflowMarker
 from github_workflow.session import WorkflowSession
 from github_workflow.settings import WorkflowSettings
+from github_workflow.work import GitHubCopyMerge, PullRequestReview
+
+from .repositories_by_owner import RepositoriesByOwner
 
 # %% the parser
 
@@ -159,6 +164,13 @@ class LineCommentsDataset(PathEnumeration):
     One comment, not in a list.
     """
 
+    MALFORMED = (
+        Path(__file__).parent / "dataset" / "review" / "malformed_line_comments.json"
+    )
+    """
+    A list holding one comment whose line is given as text.
+    """
+
 
 def review_step(
     comments_file: Path, tmp_path: Path, settings: WorkflowSettings
@@ -187,6 +199,15 @@ def test_a_review_s_line_comments_are_read_from_the_file(
     ]
 
 
+def test_a_file_holding_a_malformed_line_comment_is_refused(
+    tmp_path: Path, settings: WorkflowSettings
+) -> None:
+    step = review_step(LineCommentsDataset.MALFORMED.value, tmp_path, settings)
+
+    with pytest.raises(MalformedLineCommentError):
+        step.line_comments
+
+
 def test_a_file_holding_no_list_of_line_comments_is_refused(
     tmp_path: Path, settings: WorkflowSettings
 ) -> None:
@@ -194,6 +215,49 @@ def test_a_file_holding_no_list_of_line_comments_is_refused(
 
     with pytest.raises(LineCommentsUnreadableError):
         step.line_comments
+
+
+def test_review_submit_with_a_comments_file_submits_its_comments(
+    repositories: RepositoriesByOwner, owned_url: str, settings: WorkflowSettings
+) -> None:
+    checkout = repositories.clone(owned_url, "session")
+    arguments = RunnableCommand.parser().parse_args(
+        [
+            *RunnableCommand.REVIEW_SUBMIT.words,
+            "7",
+            str(CommandOption.BODY_FILE),
+            os.devnull,
+            str(CommandOption.COMMENTS_FILE),
+            str(LineCommentsDataset.LISTED.value),
+        ]
+    )
+
+    step = WorkflowSession(checkout.root, settings).step(arguments)
+
+    assert (type(step), step.number, step.line_comments) == (
+        PullRequestReview,
+        7,
+        [
+            ReviewLineComment.from_json(entry)
+            for entry in json.loads(LineCommentsDataset.LISTED.read_text())
+        ],
+    )
+
+
+# %% syncing with GitHub's copy
+
+
+def test_sync_github_merges_github_s_copy(
+    repositories: RepositoriesByOwner, owned_url: str, settings: WorkflowSettings
+) -> None:
+    checkout = repositories.clone(owned_url, "session")
+    arguments = RunnableCommand.parser().parse_args(
+        [*RunnableCommand.SYNC.words, str(CommandOption.GITHUB)]
+    )
+
+    step = WorkflowSession(checkout.root, settings).step(arguments)
+
+    assert type(step) is GitHubCopyMerge
 
 
 # %% the interpreter tests run with

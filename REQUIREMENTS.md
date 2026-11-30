@@ -449,7 +449,8 @@ Everything else written to GitHub needs me to ask for it.
   one below with `sync --on`, or is left to GitHub's *Rebase stack*.
 - A work branch that GitHub's copy has moved away from, each with commits the other
   lacks - someone else pushed to it - takes in GitHub's copy with `sync --github`, a
-  merge in the same way.
+  merge in the same way. Where GitHub's copy was rewritten instead, as a rebase does,
+  both `sync` and `sync --github` refuse and leave it to me.
 - A merge that conflicts is left in progress, its files named. The session resolves
   them and finishes it with `sync --continue <files>`, which refuses while a conflict
   is still marked or a file still conflicts, and takes a file deleted as resolved by
