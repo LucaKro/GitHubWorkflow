@@ -17,7 +17,7 @@ from domain_model.github.exceptions import (
     StackContinuesAboveError,
 )
 from domain_model.github.stack_models import Stack
-from domain_model.github.stack_placement import StackPlacement
+from domain_model.github.stack_placement import StackMove, StackPlacement
 
 import github_workflow
 from github_workflow.command_line import (
@@ -27,6 +27,7 @@ from github_workflow.command_line import (
 from github_workflow.exceptions import NoOwnedRemoteError
 from github_workflow.report_lines import Speaker
 from github_workflow.settings import WorkflowSettings
+from github_workflow.work import StackPruning
 
 from .repositories_by_owner import RepositoriesByOwner
 from .stacked_pull_requests import DraftsInMemory, StackedPullRequestsInMemory
@@ -206,6 +207,121 @@ def test_the_top_of_a_stack_is_placeable() -> None:
     placement(repository).check_placeable(2)
 
     assert repository.writes == []
+
+
+# %% taking a pull request off its stack
+
+
+def test_a_stacked_pull_request_taken_off_targets_the_default_branch() -> None:
+    repository = StackedPullRequestsInMemory(
+        {1: "main", 2: StackedPullRequestsInMemory.name_branch(1)}
+    )
+    existing = existing_stack(repository, 1, 2)
+
+    stack = placement(repository).take_off(2, "main")
+
+    assert (stack, repository.writes) == (
+        None,
+        [f"unstack {existing.number}", "set_base 2 main"],
+    )
+
+
+def test_the_pull_requests_on_one_taken_off_stay_on_it() -> None:
+    repository = StackedPullRequestsInMemory(
+        {
+            1: "main",
+            2: StackedPullRequestsInMemory.name_branch(1),
+            3: StackedPullRequestsInMemory.name_branch(2),
+        }
+    )
+    existing = existing_stack(repository, 1, 2, 3)
+
+    stack = placement(repository).take_off(2, "main")
+
+    assert (stack.numbers, repository.writes) == (
+        [2, 3],
+        [f"unstack {existing.number}", "set_base 2 main", "create_stack [2, 3]"],
+    )
+
+
+def test_the_bottom_of_a_stack_taken_off_stays_as_it_is() -> None:
+    repository = StackedPullRequestsInMemory(
+        {1: "main", 2: StackedPullRequestsInMemory.name_branch(1)}
+    )
+    existing = existing_stack(repository, 1, 2)
+
+    assert (placement(repository).take_off(1, "main"), repository.writes) == (
+        existing,
+        [],
+    )
+
+
+# %% taking merged and closed pull requests out of stacks
+
+
+def test_the_pull_request_above_a_merged_bottom_moves_onto_the_stack_s_base() -> None:
+    repository = DraftsInMemory(
+        {
+            1: "main",
+            2: StackedPullRequestsInMemory.name_branch(1),
+            3: StackedPullRequestsInMemory.name_branch(2),
+        },
+        closed=frozenset({1}),
+    )
+    existing = existing_stack(repository, 1, 2, 3)
+
+    moves = placement(repository).prune()
+
+    assert (moves, repository.writes) == (
+        [StackMove(number=2, base=existing.base)],
+        [
+            f"unstack {existing.number}",
+            f"set_base 2 {existing.base}",
+            "create_stack [2, 3]",
+        ],
+    )
+
+
+def test_the_pull_request_above_a_merged_middle_moves_onto_the_one_below() -> None:
+    repository = DraftsInMemory(
+        {
+            1: "main",
+            2: StackedPullRequestsInMemory.name_branch(1),
+            3: StackedPullRequestsInMemory.name_branch(2),
+        },
+        closed=frozenset({2}),
+    )
+    existing = existing_stack(repository, 1, 2, 3)
+    below = StackedPullRequestsInMemory.name_branch(1)
+
+    moves = placement(repository).prune()
+
+    assert (moves, repository.writes) == (
+        [StackMove(number=3, base=below)],
+        [f"unstack {existing.number}", f"set_base 3 {below}", "create_stack [1, 3]"],
+    )
+
+
+def test_pruning_reports_each_pull_request_it_moved() -> None:
+    repository = DraftsInMemory(
+        {1: "main", 2: StackedPullRequestsInMemory.name_branch(1)},
+        closed=frozenset({1}),
+    )
+    existing = existing_stack(repository, 1, 2)
+
+    reported = StackPruning(placement(repository)).run()
+
+    assert reported == StackMove(number=2, base=existing.base).described
+
+
+def test_a_stack_whose_closed_pull_requests_sit_only_on_top_is_left_alone() -> None:
+    repository = DraftsInMemory(
+        {1: "main", 2: StackedPullRequestsInMemory.name_branch(1)},
+        closed=frozenset({2}),
+    )
+    existing_stack(repository, 1, 2)
+
+    assert (placement(repository).prune(), repository.writes) == ([], [])
 
 
 # %% only the owner's repository

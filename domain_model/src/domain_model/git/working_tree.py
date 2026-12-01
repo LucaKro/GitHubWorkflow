@@ -98,7 +98,7 @@ class WorkingTree:
 
     def commit(self, message: str, paths: Sequence[Path]) -> Commit:
         """
-        Commit the current content of some paths.
+        Commit the current content of some paths, and nothing else staged.
 
         :param message: The commit message.
         :param paths: The files and directories to commit, as they are in the working
@@ -107,7 +107,16 @@ class WorkingTree:
         :raises GitCommandFailed: If nothing changed.
         """
         self.stage(paths)
-        return self.commit_staged(message)
+        self.git.run(
+            GitSubcommand.COMMIT,
+            CommitOption.QUIET,
+            CommitOption.ONLY,
+            CommitOption.MESSAGE,
+            message,
+            GitOption.end_of_options,
+            *(str(path) for path in paths),
+        )
+        return self.head()
 
     def has_uncommitted_changes(self) -> bool:
         """

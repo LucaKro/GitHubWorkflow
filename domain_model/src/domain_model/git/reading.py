@@ -26,7 +26,7 @@ from domain_model.git.options import (
     GitOption,
     GrepOption,
     ReflogOption,
-    ReflogReadingCommand,
+    ReflogWritingCommand,
     RemoteOption,
     RemoteReadingCommand,
     StashOption,
@@ -562,9 +562,10 @@ class WorktreeReadingForms(FirstWordReadingForms):
 
 
 @dataclass(frozen=True)
-class ReflogReadingForms(FirstWordReadingForms):
+class ReflogReadingForms(PartlyReadingForms):
     """
-    Reflog, which reads when it shows the reflog.
+    Reflog, which reads unless its first other argument names a command removing
+    entries.
     """
 
     @classproperty
@@ -575,13 +576,9 @@ class ReflogReadingForms(FirstWordReadingForms):
     def options(cls) -> type[GitOption]:
         return ReflogOption
 
-    @classproperty
-    def reading_commands(cls) -> type[StrEnum]:
-        return ReflogReadingCommand
-
-    @classproperty
-    def bare_reads(cls) -> bool:
-        return True
+    def form_reads(self, arguments: GitSubcommandArguments) -> bool:
+        positional = arguments.positional
+        return not positional or positional[0] not in ReflogWritingCommand
 
 
 @dataclass(frozen=True)

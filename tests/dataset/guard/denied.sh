@@ -143,3 +143,5 @@ git worktree add --detach -B review /tmp/review
 git worktree remove --force /tmp/review
 git worktree move /tmp/review /tmp/elsewhere
 git worktree lock /tmp/review
+git reflog expire --all
+timeout -k 5 600 git push $S

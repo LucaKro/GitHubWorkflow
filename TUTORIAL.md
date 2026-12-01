@@ -81,9 +81,10 @@ What each step checks:
   `<remote>/<branch>`, such as `suturo/main` of a team's fork, is fetched from that
   remote of the checkout and recorded as the branch's base (see
   [section 6](#6-forks-and-their-upstream)). Started from the default branch, it also
-  fast-forwards your local default branch.
+  fast-forwards your local default branch; started from another branch of your
+  repository, it keeps that branch as the one it builds on until it has a pull request.
 - **`commit -m <message> <paths>`** stages exactly the paths given and commits them as
-  you. It refuses on the default branch, on a detached `HEAD`, during a merge, and when
+  you, and nothing else: what was staged beforehand stays staged. It refuses on the default branch, on a detached `HEAD`, during a merge, and when
   the author, committer or a `Co-authored-by:` trailer names an assistant. It adds the
   line "Made with AI assistance" itself.
 - **`push`** pushes the work branch to your remote and sets its upstream. Never forced.
@@ -108,7 +109,8 @@ github-workflow review resolve <comment id>      # only once the fix is pushed
 ```
 
 `describe <number>` rewrites another pull request, `stack on <below> <above>` moves
-one in a stack, and `comment <number> --body-file <file>` and `review submit <number>
+one in a stack, `stack off <number>` points one back at the default branch, what is
+stacked on it staying on it, and `comment <number> --body-file <file>` and `review submit <number>
 --body-file <file>` post a comment or a review, as comments without a verdict, on a
 pull request of your repository; `--comments-file <file>` adds a review's comments on
 lines of the diff, each opening a thread, and nothing is posted when one is on a line
@@ -143,7 +145,9 @@ workflow brings two things up to date without being asked:
 - On a fork, the default branch is fast-forwarded to the upstream's when it is behind and
   has no commits of its own.
 - The work branch is merged with the branch its pull request targets, when it is behind,
-  the working tree is clean and `git merge-tree` shows no conflict.
+  the working tree is clean and `git merge-tree` shows no conflict. Without a pull
+  request, that is the branch it was started from while GitHub still has it, else the
+  default branch.
 
 It never rebases and never forces. What it cannot do is reported, for the session to
 settle with `sync`:
@@ -151,12 +155,16 @@ settle with `sync`:
 | Command | What it does |
 |---|---|
 | `sync` | Follows GitHub's copy of the checked-out branch: fast-forward, or move to the branch GitHub rebased when every local commit had been pushed, even after a plain `git fetch` |
-| `sync --base` | Merges GitHub's default branch into the work branch |
+| `sync --base` | Merges GitHub's default branch into the work branch, first moving its pull request off a merged or closed one below it in a stack |
 | `sync --github` | Merges GitHub's copy of the work branch into it, when each has commits the other lacks |
 | `sync --on <number>` | Merges another open pull request's branch, to build on it |
 | `sync --upstream` | Fast-forwards a fork's default branch to its upstream's |
 | `sync --continue <files>` | Commits a conflicting merge once the files are resolved |
 | `sync --abort` | Undoes a conflicting merge |
+
+`stack prune` takes merged and closed pull requests out of the stacks on its own, the
+way a session start does for one merged upstream: each open pull request above one is
+pointed at the branch of the nearest open one below it, or at the stack's base.
 
 A conflicting merge is left in progress with its files named. Until it is finished or
 undone, nothing is committed or pushed on the branch.
@@ -368,7 +376,7 @@ them on the notes branch for the Actions workflow.
 |---|---|---|
 | start, switch and discard branches; commit; push | accept, shelve, reject, edit or prioritize a finding | open a pull request upstream (`upstream`); move an issue upstream (`issue upstream`) |
 | open drafts; describe, label and answer reviews on its own pull request | describe, comment on or review another pull request | change repository settings |
-| sync and merge its branch; fast-forward a fork's default branch | change a stack (`stack on`) | merge pull requests |
+| sync and merge its branch; fast-forward a fork's default branch; take merged pull requests out of stacks (`stack prune`) | change a stack (`stack on`, `stack off`) | merge pull requests |
 | file, explain, prove, recheck and comment on findings; close a fixed one | post an idea; file or dismiss a tag | set `pull request: shelved` |
 | clone to read; clean up branches; save notes | set up the label workflow (`finding automate`) | unresolve a thread |
 

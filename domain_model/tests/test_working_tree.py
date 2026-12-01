@@ -30,6 +30,19 @@ def test_a_commit_holds_the_named_paths_only(
     assert checkout.run("status", "--porcelain") == "?? left.txt"
 
 
+def test_a_commit_leaves_out_what_was_staged_beside_the_named_paths(
+    checkout: GitCommandRunner,  # noqa: F811
+) -> None:
+    (checkout.working_directory / "kept.txt").write_text("kept\n")
+    (checkout.working_directory / "staged.txt").write_text("staged\n")
+    checkout.run("add", "staged.txt")
+
+    commit = WorkingTree(checkout).commit("Keep one", [Path("kept.txt")])
+
+    assert checkout.run("show", "--name-only", "--format=", commit.hash) == "kept.txt"
+    assert checkout.run("status", "--porcelain") == "A  staged.txt"
+
+
 @pytest.mark.parametrize("already_staged", [False, True])
 def test_a_commit_of_a_removed_path_removes_it(
     checkout: GitCommandRunner, already_staged: bool  # noqa: F811

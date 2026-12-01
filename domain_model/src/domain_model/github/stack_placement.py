@@ -1,6 +1,6 @@
 """
-Putting one pull request on top of another in a native GitHub stack, and moving a stack
-off a pull request whose work has landed.
+Putting one pull request on top of another in a native GitHub stack, taking one off it,
+and moving a stack off a pull request whose work has landed.
 """
 
 from __future__ import annotations
@@ -18,6 +18,31 @@ from domain_model.github.stack_models import Stack
 from domain_model.github.vocabulary import PullRequestState
 
 # %% placing a pull request
+
+
+@dataclass(frozen=True)
+class StackMove:
+    """
+    An open pull request pointed at another branch as merged or closed ones were taken
+    out of the stack below it.
+    """
+
+    number: int
+    """
+    The pull request.
+    """
+
+    base: BranchName
+    """
+    The branch it targets now.
+    """
+
+    @property
+    def described(self) -> str:
+        """
+        The move in a few words.
+        """
+        return f"moved #{self.number} onto {self.base}"
 
 
 @dataclass(frozen=True)
@@ -148,6 +173,69 @@ class StackPlacement:
         if len(above) > 1:
             self.host.create_stack(above)
         return above[0]
+
+    def take_off(self, number: int, base: BranchName) -> Stack | None:
+        """
+        Take a pull request out of the stack holding it and point it at the branch
+        given; the open pull requests stacked on it stay on it.
+
+        :param number: The pull request.
+        :param base: The branch it targets instead, the default branch.
+        :return: The stack of it and what stays on it, ``None`` when nothing does.
+        """
+        stack = self.host.containing_stack(number)
+        targets_base = self.host.pull_request(number).base == base
+        if targets_base and (stack is None or stack.numbers[0] == number):
+            return stack
+        carried = self.take_out_of_stack(number)
+        if not targets_base:
+            self.host.set_base(number, base)
+        if not carried:
+            return None
+        return self.host.create_stack([number, *carried])
+
+    def prune(self) -> list[StackMove]:
+        """
+        Take every merged or closed pull request out of the open stacks where it sits
+        below an open one, pointing each open one at the branch of the nearest open one
+        below it, or at the stack's base when none is.
+
+        :return: The pull requests pointed at another branch, bottom first.
+        """
+        return [
+            move
+            for stack in self.host.stacks()
+            if stack.open
+            for move in self.prune_stack(stack)
+        ]
+
+    def prune_stack(self, stack: Stack) -> list[StackMove]:
+        """
+        :param stack: An open stack.
+        :return: Its pull requests pointed at another branch as :meth:`prune` takes the
+            merged or closed ones out of it; none when no open one sits above them.
+        """
+        pull_requests = [self.host.pull_request(number) for number in stack.numbers]
+        open_ones = [
+            pull_request.number
+            for pull_request in pull_requests
+            if pull_request.state is PullRequestState.OPEN
+        ]
+        if open_ones == stack.numbers[: len(open_ones)]:
+            return []
+        self.host.unstack(stack)
+        moves = []
+        base = stack.base
+        for pull_request in pull_requests:
+            if pull_request.state is not PullRequestState.OPEN:
+                continue
+            if pull_request.base != base:
+                self.host.set_base(pull_request.number, base)
+                moves.append(StackMove(number=pull_request.number, base=base))
+            base = pull_request.head.branch
+        if len(open_ones) > 1:
+            self.host.create_stack(open_ones)
+        return moves
 
     def is_open(self, number: int) -> bool:
         """

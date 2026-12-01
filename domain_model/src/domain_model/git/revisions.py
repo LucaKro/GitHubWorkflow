@@ -16,6 +16,7 @@ from domain_model.environment import GitVariable
 from domain_model.git.commands import GitCommandResult, GitCommandRunner
 from domain_model.git.exceptions import UnresolvableReferenceError
 from domain_model.git.options import (
+    BranchOption,
     CheckoutIndexOption,
     CommitTreeOption,
     ConfigOption,
@@ -414,6 +415,31 @@ class LocalBranch(Revision):
         :param value: What it is set to.
         """
         self.git.run(GitSubcommand.CONFIG, self.setting_key(key), value)
+
+    def unpublished_commit_count(self) -> int:
+        """
+        :return: How many of its commits neither another local branch nor a
+            remote-tracking branch holds.
+        """
+        return int(
+            self.git.run(
+                GitSubcommand.REV_LIST,
+                RevListOption.COUNT,
+                self.revision_name,
+                RevListOption.NOT,
+                f"{RevListOption.EXCLUDE}={self.name}",
+                RevListOption.BRANCHES,
+                RevListOption.REMOTES,
+            )
+        )
+
+    def delete(self) -> None:
+        """
+        Delete the branch, whether or not another branch holds its commits.
+
+        :raises GitCommandFailed: If it is checked out.
+        """
+        self.git.run(GitSubcommand.BRANCH, BranchOption.FORCE_DELETE, self.name)
 
     def switch(self) -> None:
         """

@@ -243,6 +243,21 @@ class ReflogOption(GitOption):
     Print at most the given number of entries.
     """
 
+    MAX_COUNT_SHORT = "-n", True
+    """
+    Print at most the given number of entries, short form.
+    """
+
+    @classmethod
+    def look_up(cls, option: str) -> GitOption | None:
+        """
+        :meth:`GitOption.look_up`, also reading a count written as an option of its
+        own, as in ``-12``, as :attr:`MAX_COUNT`.
+        """
+        if option[1:].isdigit() and option.startswith("-"):
+            return cls.MAX_COUNT
+        return super().look_up(option)
+
 
 class PushOption(GitOption):
     """
@@ -286,9 +301,19 @@ class FetchOption(GitOption):
     Print no progress.
     """
 
+    QUIET_SHORT = "-q", True
+    """
+    Print no progress, short form.
+    """
+
     VERBOSE = "--verbose", True
     """
     Print every reference fetched.
+    """
+
+    VERBOSE_SHORT = "-v", True
+    """
+    Print every reference fetched, short form.
     """
 
     NO_WRITE_FETCH_HEAD = "--no-write-fetch-head", True
@@ -299,6 +324,11 @@ class FetchOption(GitOption):
     PRUNE = "--prune", True
     """
     Forget the remote-tracking branches the remote no longer has.
+    """
+
+    PRUNE_SHORT = "-p", True
+    """
+    Forget the remote-tracking branches the remote no longer has, short form.
     """
 
     ALL = "--all", True
@@ -371,6 +401,27 @@ class RevListOption(GitOption):
     COUNT = "--count", True
     """
     Print how many commits it lists instead of listing them.
+    """
+
+    NOT = "--not", True
+    """
+    Leave out the commits of the references named after it.
+    """
+
+    EXCLUDE = "--exclude", True
+    """
+    Leave the references matching the given pattern out of the next ``--branches`` or
+    ``--remotes``.
+    """
+
+    BRANCHES = "--branches", True
+    """
+    Name every local branch.
+    """
+
+    REMOTES = "--remotes", True
+    """
+    Name every remote-tracking branch.
     """
 
 
@@ -479,6 +530,11 @@ class SwitchOption(GitOption):
 class BranchOption(GitOption):
     """
     The options of ``git branch``.
+    """
+
+    FORCE_DELETE = "-D", False
+    """
+    Delete the branch, whether or not another branch holds its commits.
     """
 
     LIST = "--list", True
@@ -616,6 +672,11 @@ class CommitOption(GitOption):
     MESSAGE = "--message", True
     """
     Give the commit message.
+    """
+
+    ONLY = "--only", True
+    """
+    Commit the paths given alone, leaving everything else staged as it is.
     """
 
 
@@ -1071,6 +1132,23 @@ class ReflogReadingCommand(StrEnum):
     SHOW = "show"
     """
     Show where a reference has been.
+    """
+
+
+class ReflogWritingCommand(StrEnum):
+    """
+    The commands of ``git reflog`` that write, named by its first other argument; any
+    other first argument names a reference whose reflog is shown.
+    """
+
+    EXPIRE = "expire"
+    """
+    Remove old entries.
+    """
+
+    DELETE = "delete"
+    """
+    Remove single entries.
     """
 
 

@@ -20,9 +20,9 @@ from domain_model.class_property import classproperty
 from domain_model.commands import CommandRunner
 from domain_model.environment import GitHubActionsVariable
 from domain_model.github.credential import GitHubToken
-from domain_model.github.exceptions import GitHubRequestFailed
+from domain_model.github.exceptions import GitHubRequestFailed, PendingReviewError
 from domain_model.github.pull_request_models import GraphQLResponse
-from domain_model.github.vocabulary import PullRequestJSONKey
+from domain_model.github.vocabulary import GitHubRefusal, PullRequestJSONKey
 from domain_model.repository import GitHubAddress, Repository
 
 # %% what reads GitHub
@@ -184,8 +184,18 @@ class RestAnswer:
         :param method: The HTTP method of the call this answers.
         :param path: The path it was made to.
         :return: This answer, when it succeeded.
-        :raises GitHubRequestFailed: When it did not.
+        :raises PendingReviewError: When it did not because the account has a pending
+            review on the pull request written to.
+        :raises GitHubRequestFailed: When it did not otherwise.
         """
+        pending_review = (
+            self.status == HTTPStatus.UNPROCESSABLE_ENTITY
+            and GitHubRefusal.PENDING_REVIEW in self.text
+        )
+        if pending_review:
+            raise PendingReviewError(
+                status=self.status, detail=self.text, method=method, path=path
+            )
         if not self.succeeded:
             raise GitHubRequestFailed(
                 status=self.status, detail=self.text, method=method, path=path

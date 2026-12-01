@@ -17,7 +17,13 @@ from pathlib import Path
 from typing import Self
 
 from domain_model.git.commands import GitCommandRunner
-from domain_model.git.revisions import BranchName, BranchTip, CommitHash, TextFiles
+from domain_model.git.revisions import (
+    BranchName,
+    BranchTip,
+    CommitHash,
+    LocalBranch,
+    TextFiles,
+)
 from domain_model.github.repository_client import (
     GitHubRepository,
     PullRequestsFromForks,
@@ -31,6 +37,7 @@ from github_workflow.exceptions import (
     DetachedHeadError,
     NothingToDiscardError,
     UndiscardableBranchError,
+    UnpublishedCommitsDiscardError,
 )
 from github_workflow.locations import NotesFile
 from github_workflow.notes.branch import NotesBranch
@@ -101,7 +108,7 @@ class BranchDiscard(WorkflowStep):
     """
     A pushed branch marked as thrown away on the notes branch, so the cleanup deletes it
     while it is still at the commit it was discarded at, and its open pull requests
-    closed.
+    closed; a branch GitHub never had deleted from the checkout at once.
     """
 
     policy: WritePolicy
@@ -138,7 +145,7 @@ class BranchDiscard(WorkflowStep):
             raise UndiscardableBranchError(branch)
         tip = self.policy.remote.branch(branch).tip()
         if tip is None:
-            raise NothingToDiscardError(branch)
+            return self.delete_local(branch)
         self.notes.fetch()
         listed = self.notes.read(NotesFile.DISCARDED_BRANCHES)
         discarded = DiscardedBranches.from_text(listed).add_tip(BranchTip(branch, tip))
@@ -163,6 +170,30 @@ class BranchDiscard(WorkflowStep):
             return marked
         listed = ", ".join(f"#{number}" for number in closed)
         return f"{marked}; closed its pull request {listed}: tell the person"
+
+    def delete_local(self, branch: BranchName) -> str:
+        """
+        Delete a branch GitHub never had, checking out the default branch first when it
+        is checked out.
+
+        :param branch: The branch.
+        :return: What was done.
+        :raises NothingToDiscardError: If the checkout lacks it too.
+        :raises UnpublishedCommitsDiscardError: If it holds commits no other branch has.
+        """
+        git = self.policy.checkout.git
+        local = LocalBranch(git, branch)
+        if local.commit_or_none() is None:
+            raise NothingToDiscardError(branch)
+        unpublished = local.unpublished_commit_count()
+        if unpublished:
+            raise UnpublishedCommitsDiscardError(branch, unpublished)
+        switched = ""
+        if self.policy.checkout.working_tree.checked_out_branch() == local:
+            LocalBranch(git, self.policy.default_branch).switch()
+            switched = f"; on {self.policy.default_branch}"
+        local.delete()
+        return f"deleted {branch}, which GitHub never had{switched}"
 
 
 # %% which branches
