@@ -236,7 +236,9 @@ them:
   listed as ready for deletion in the notes, rather than deleted on the spot: a cloud
   session cannot delete branches.
 - A throwaway branch - pushed, but no longer needed and never merged - is marked with
-  `branch discard`, which lists it on the notes branch with the commit it is at.
+  `branch discard`, which lists it on the notes branch with the commit it is at. One
+  GitHub never had is deleted from the checkout at once, unless it holds commits no
+  other branch has, which are left for me to decide on.
 - `cleanup` deletes the branches ready for deletion: those whose pull request is closed,
   or that were discarded, and that are still at the commit they were closed or
   discarded at, all in one push, each under a lease on that commit, so a branch that
@@ -314,8 +316,9 @@ them:
 - keep branches up to date on its own, at session start and before `push`, `draft` and
   `describe` of the work branch's own pull request: a fork's default branch is
   fast-forwarded to its upstream's when it is behind and has no commits of its own,
-  then the work branch is merged with the branch its open pull request targets (the
-  default branch when it has none) when it is behind, its working tree holds no
+  then the work branch is merged with the branch its open pull request targets (when
+  it has none, the branch of my repository it was started from while GitHub still has
+  it, else the default branch) when it is behind, its working tree holds no
   changes and `git merge-tree` shows the merge is clean. Never rebased or forced. What
   cannot be done this way - a conflict, uncommitted changes, a fork's own commits - is
   reported instead, for the session to settle with `sync`
@@ -384,7 +387,7 @@ is mine to decide - a finding's stage
 (`finding accept`, `shelve`, `reject`), its priority or text (`finding prioritize`,
 `edit`), another pull request's description (`describe <number>`, in any spelling the
 number takes, and only one opened from my repository) or its place in a stack (`stack
-on`), another branch than the checked-out one to discard (`branch discard <name>`),
+on`, `stack off`), another branch than the checked-out one to discard (`branch discard <name>`),
 a comment on a pull request of my repository, open or closed (`comment <number>`),
 and a review of one, submitted as comments without a verdict (`review submit
 <number>`) - the mod never approves, and a
@@ -438,15 +441,20 @@ Everything else written to GitHub needs me to ask for it.
   branch to GitHub's, unless it has commits of its own.
 - `branch switch` also switches to a branch only GitHub has, fetching it first.
 - Dependent pull requests are rare, and use GitHub's native stacks when they happen,
-  restacked and merged by GitHub. `draft --on` checks that the pull request below can
+  restacked and merged by GitHub. `stack off <number>` points a pull request back at
+  the default branch, what is stacked on it staying on it; `stack prune` takes merged
+  and closed pull requests out of the stacks, pointing each open one above at the
+  branch of the nearest open one below it. `draft --on` checks that the pull request below can
   take one more on top before it opens anything: a stack is a single line, so one that
   already has an open pull request on it is refused with no draft opened.
   If stacking the draft, or closing the pull request it replaces, fails once the
   draft is open, the refusal names the opened draft, so it is not opened twice.
 - A work branch takes in the default branch's new commits with `sync --base`: a merge,
   committed as me, never a rebase or a force. That includes the bottom pull request of
-  a stack, which targets the default branch; a branch higher in a stack takes in the
-  one below with `sync --on`, or is left to GitHub's *Rebase stack*.
+  a stack, which targets the default branch, and a branch stacked on a merged or
+  closed one, which `sync --base` first moves off it as `stack prune` does; a branch
+  higher in a stack takes in the one below with `sync --on`, or is left to GitHub's
+  *Rebase stack*.
 - A work branch that GitHub's copy has moved away from, each with commits the other
   lacks - someone else pushed to it - takes in GitHub's copy with `sync --github`, a
   merge in the same way. Where GitHub's copy was rewritten instead, as a rebase does,

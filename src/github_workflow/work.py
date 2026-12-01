@@ -35,7 +35,7 @@ from domain_model.github.repository_client import (
     RewritablePullRequests,
 )
 from domain_model.github.review_comments import PullRequestDiff, ReviewLineComment
-from domain_model.github.stack_placement import StackPlacement
+from domain_model.github.stack_placement import StackMove, StackPlacement
 from domain_model.github.vocabulary import PullRequestState
 from domain_model.repository import GitHubAddress, Repository
 
@@ -114,12 +114,12 @@ class BranchStart(WorkflowStep):
     """
     A new work branch, checked out.
 
-    It starts from GitHub's copy of the default branch or of another branch, from the
-    repository the fork was forked from when only that has the branch, from another
-    remote of the checkout when the branch is named ``<remote>/<branch>``, which it
-    records as the branch's base, or from the local branch when none has it. When it
-    starts from GitHub's default branch, the local default branch is fast-forwarded to
-    it as well.
+    It starts from GitHub's copy of the default branch or of another branch, which it
+    records as the branch it builds on, from the repository the fork was forked from
+    when only that has the branch, from another remote of the checkout when the branch
+    is named ``<remote>/<branch>``, which it records as the branch's base, or from the
+    local branch when none has it. When it starts from GitHub's default branch, the
+    local default branch is fast-forwarded to it as well.
     """
 
     policy: WritePolicy
@@ -156,6 +156,7 @@ class BranchStart(WorkflowStep):
             started.create(base.tracking_branch)
             line = f"on {self.name}, started from {base.remote.name}/{base.name}"
             if base.name != self.policy.default_branch:
+                started.write_setting(BranchSetting.STARTED_FROM, base.name)
                 return line
             return f"{line}{LocalBranchFollowing(checkout.working_tree).follow(base)}"
         upstream_base = self.upstream_branch(base.name)
@@ -339,6 +340,12 @@ class BranchSetting(StrEnum):
     OTHER_FORK_BASE = "githubWorkflowBase"
     """
     The branch of another fork the branch was started from, as ``owner/name:branch``.
+    """
+
+    STARTED_FROM = "githubWorkflowStartedFrom"
+    """
+    The branch of the owner's repository, other than the default branch, the branch was
+    started from.
     """
 
 
@@ -1144,11 +1151,12 @@ class MergeAbort(WorkflowStep):
 class BaseMerge(WorkflowStep):
     """
     GitHub's default branch merged into the checked-out work branch: one whose pull
-    request targets the default branch, the bottom of a stack included.
+    request targets the default branch, the bottom of a stack included. A pull request
+    stacked on a merged or closed one is first moved off it, as ``stack prune`` does.
 
     :raises DefaultBranchWriteError: If the default branch is checked out.
     :raises StackedBranchMergeError: If the branch's pull request sits higher in a
-        stack, targeting the branch below it.
+        stack, on an open pull request.
     :raises MergeConflictError: If the merge conflicts.
     """
 
@@ -1162,16 +1170,32 @@ class BaseMerge(WorkflowStep):
     Finds the pull requests opened from the work branch, and whether one is in a stack.
     """
 
+    placement: StackPlacement
+    """
+    Takes merged and closed pull requests out of the stacks.
+    """
+
     def run(self) -> str:
         branch = self.policy.work_branch()
+        default_branch = self.policy.default_branch
         owner = self.policy.remote.repository.owner
+        moves: list[StackMove] = []
         for pull_request in self.branches.fork_branch_pull_requests(owner, branch):
-            stacked = self.branches.containing_stack(pull_request.number) is not None
-            above = pull_request.base != self.policy.default_branch
-            if pull_request.state is PullRequestState.OPEN and stacked and above:
+            stack = self.branches.containing_stack(pull_request.number)
+            above = pull_request.base != default_branch
+            if pull_request.state is not PullRequestState.OPEN or stack is None:
+                continue
+            if not above:
+                continue
+            position = stack.numbers.index(pull_request.number)
+            below = stack.pull_requests[position - 1] if position else None
+            if below is not None and below.state is not PullRequestState.OPEN:
+                moves = moves or self.placement.prune()
+            if StackMove(number=pull_request.number, base=default_branch) not in moves:
                 raise StackedBranchMergeError(branch, pull_request.number)
-        default = self.policy.remote.branch(self.policy.default_branch)
-        return WorkBranchMerge(self.policy).merge(default, default.name)
+        default = self.policy.remote.branch(default_branch)
+        merged = WorkBranchMerge(self.policy).merge(default, default.name)
+        return "; ".join([*(move.described for move in moves), merged])
 
 
 @dataclass(frozen=True)
@@ -1378,6 +1402,55 @@ class StackPlacing(WorkflowStep):
             for pull_request in stack.pull_requests
         )
         return f"stack {stack.number} on {stack.base}: {layers}"
+
+
+@dataclass(frozen=True)
+class StackRemoval(WorkflowStep):
+    """
+    One pull request taken out of its stack and pointed at the default branch, what is
+    stacked on it staying on it.
+    """
+
+    placement: StackPlacement
+    """
+    Takes it off.
+    """
+
+    default_branch: BranchName
+    """
+    The branch it targets instead.
+    """
+
+    number: int
+    """
+    The pull request.
+    """
+
+    def run(self) -> str:
+        stack = self.placement.take_off(self.number, self.default_branch)
+        moved = f"#{self.number} targets {self.default_branch}"
+        if stack is None:
+            return moved
+        return f"{moved}, in stack {stack.number} with what stays on it"
+
+
+@dataclass(frozen=True)
+class StackPruning(WorkflowStep):
+    """
+    Merged and closed pull requests taken out of the stacks, what sat on each pointed at
+    the branch below it.
+    """
+
+    placement: StackPlacement
+    """
+    Takes them out.
+    """
+
+    def run(self) -> str:
+        moves = self.placement.prune()
+        if not moves:
+            return "no open pull request sits on a merged or closed one in a stack"
+        return "; ".join(move.described for move in moves)
 
 
 @dataclass(frozen=True)

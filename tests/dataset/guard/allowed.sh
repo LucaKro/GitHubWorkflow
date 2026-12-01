@@ -90,3 +90,10 @@ git worktree add --detach /tmp/review HEAD
 git worktree add --detach ../review origin/feature
 git worktree remove /tmp/review
 git worktree prune
+git diff HEAD -- f.py | head -40; grep -rc "a\|b" . | grep -v ":0" | awk -F: '{s+=$2} END {print s, "uses"}'
+for b in a b; do gh pr list --repo o/n --head $b --state open --json number --jq '.[]'; done
+git fetch -q origin feature
+git reflog -12 feature
+S=/tmp/out; timeout 600 jupyter-book build doc --path-output $S/rootdoc > $S/r.log 2>&1; git status --short doc/
+timeout -s KILL 600 jupyter-book build --path-output $S; git status
+sudo -u someone make build OUT=$S; git status

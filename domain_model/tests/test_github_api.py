@@ -16,6 +16,7 @@ from domain_model.github.clients import GitHubApi
 from domain_model.github.exceptions import (
     GitHubRequestFailed,
     GraphQLDataMissingError,
+    PendingReviewError,
     GraphQLErrorsReturned,
 )
 from domain_model.github.replayed_api import RecordedAnswer, ReplayedApi
@@ -100,6 +101,19 @@ def test_a_refused_call_is_raised_with_its_status():
             GitHubApi(TOKEN, api.url).get("/repos/missing")
 
     assert raised.value.status == HTTPStatus.NOT_FOUND
+
+
+def test_a_write_refused_for_a_pending_review_is_raised_as_such():
+    path = "/repos/an-owner/a-repository/pulls/3/comments/5/replies"
+    answers = {
+        ("POST", path): RecordedAnswer.from_file(
+            HTTPStatus.UNPROCESSABLE_ENTITY, DatasetLocation.PENDING_REVIEW_REFUSAL
+        )
+    }
+
+    with ReplayedApi(answers) as api:
+        with pytest.raises(PendingReviewError):
+            GitHubApi(TOKEN, api.url).request("POST", path, {})
 
 
 def test_an_attempt_reports_a_refusal_instead_of_raising_it():
