@@ -30,9 +30,10 @@ from domain_model.github.repository_client import (
     RewritablePullRequests,
     UpstreamIssueTracker,
     UpstreamRepository,
+    IssueNumbers,
 )
 from domain_model.github.rest_models import RestPullRequest
-from domain_model.github.stack_placement import StackPlacement
+from domain_model.github.stack_placement import StackMove, StackPlacement
 from domain_model.github.vocabulary import (
     IssueState,
     IssueStateReason,
@@ -50,6 +51,8 @@ from github_workflow.exceptions import (
     NotOpenedUpstreamError,
     PersonOnlyCommandError,
     PullRequestNotProposableError,
+    UnknownIssueNumbersError,
+    PushRefusedError,
 )
 from github_workflow.labels import UpstreamLabel
 from github_workflow.markers import WorkflowMarker
@@ -70,6 +73,7 @@ from github_workflow.work import (
     LocalBranchFollowing,
     PersonCommandSuggestion,
     PullRequestRetirement,
+    RetargetedDescriptions,
 )
 from github_workflow.workflow_step import WorkflowStep
 
@@ -602,9 +606,9 @@ class ForkMainSync(WorkflowStep):
         checkout = self.policy.checkout
         fork = self.fork_branch
         upstream_commit = Commit(checkout.git, tips.upstream.commit)
-        ProposedPush(
-            fork, upstream_commit, runs_push_hook=False
-        ).publish().raise_if_failed()
+        pushed = ProposedPush(fork, upstream_commit, runs_push_hook=False).publish()
+        if not pushed.succeeded:
+            raise PushRefusedError(fork.name, pushed.error_output)
         fork.fetch().raise_if_failed()
         local = LocalBranchFollowing(checkout.working_tree).follow(fork)
         behind = CountedThing.COMMIT.quantify(tips.behind)
@@ -797,6 +801,44 @@ class IssueMoveSuggestion:
 # %% moving an issue
 
 
+@dataclass(frozen=True)
+class KnownIssueNumbers:
+    """
+    The numbers of a repository's issues and pull requests, which a text on a fork may
+    name by number alone; on a repository that is no fork, no text is refused.
+    """
+
+    repository: Repository
+    """
+    The repository.
+    """
+
+    numbers: IssueNumbers
+    """
+    Tells which numbers it has.
+    """
+
+    fork_details: ForkDetails
+    """
+    Reads whether it is a fork.
+    """
+
+    def refuse_unknown(self, text: str | None) -> str | None:
+        """
+        :param text: A text for the repository, ``None`` for none.
+        :return: The text.
+        :raises UnknownIssueNumbersError: If it names a number alone that the fork does
+            not have.
+        """
+        named = [] if text is None else IssueReferences(text).numbers()
+        if not named:
+            return text
+        missing = self.numbers.missing_numbers(named)
+        if missing and self.fork_details.upstream() is not None:
+            raise UnknownIssueNumbersError(tuple(missing), self.repository)
+        return text
+
+
 class Confirmation(ABC):
     """
     Asks the person running a command a question they answer yes or no.
@@ -851,6 +893,8 @@ class IssueUpstreamMove(WorkflowStep):
     :raises NotAForkError: If the repository was forked from none.
     :raises IssueNotMovableError: If the issue is closed, or the person keeps the pull
         requests closing it.
+    :raises UnknownIssueNumbersError: If its text names a number alone that the fork
+        does not have.
     :raises IssueTemplatesRequiredError: If the upstream files issues through templates
         and the issue was not rewritten to follow them; it is labelled
         :attr:`UpstreamLabel.TEMPLATE_REQUIRED` and given a comment linking them.
@@ -921,11 +965,13 @@ class IssueUpstreamMove(WorkflowStep):
         target = self.upstream_repository(upstream)
         if not self.follows_template:
             self.check_templates(issue, upstream, target.issue_templates())
-        closing = self.agreed_closing_pull_requests()
         ending = self.ending(self.repository, self.number, upstream)
-        body = IssueReferences(ending.remove_from_description(issue.body)).qualify(
-            self.repository
+        text = ending.remove_from_description(issue.body)
+        KnownIssueNumbers(self.repository, self.fork, self.fork_details).refuse_unknown(
+            text
         )
+        closing = self.agreed_closing_pull_requests()
+        body = IssueReferences(text).qualify(self.repository)
         opened = target.open_issue(issue.title, body, [])
         url = upstream.issue_url(opened)
         comments = self.fork.comments(self.number)
@@ -1049,6 +1095,11 @@ class UpstreamMergeFollowing(ReportSection):
     Moves a stack off the pull request merged.
     """
 
+    descriptions: RetargetedDescriptions
+    """
+    Brings the description of each pull request moved along.
+    """
+
     def lines(self) -> list[ReportLine]:
         default_branch = self.fork.default_branch()
         opened = [
@@ -1132,6 +1183,6 @@ class UpstreamMergeFollowing(ReportSection):
             )
             done.append("closed it")
         moved = self.placement.move_off(pull_request.number, default_branch)
-        if moved is not None:
-            done.append(f"moved #{moved} onto {default_branch}")
-        return done
+        moves = [] if moved is None else [StackMove(moved, default_branch)]
+        moves += self.placement.move_beside(pull_request.head.branch, default_branch)
+        return done + self.descriptions.follow_moves(moves)

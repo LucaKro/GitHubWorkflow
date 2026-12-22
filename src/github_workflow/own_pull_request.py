@@ -296,7 +296,7 @@ class ReviewThreadListing(WorkflowStep):
         lines.append(f"upstream {upstream}#{snapshot.number} {snapshot.url}:")
         lines += [
             f"review by {review.author.login} ({review.state}): "
-            f"{''.join(review.body.splitlines()[:1])}"
+            f"{' '.join([*review.body.splitlines()[:1], review.url]).strip()}"
             for review in snapshot.reviews
         ]
         lines += [
@@ -414,8 +414,8 @@ class ReviewResolution(ReviewThreadWrite):
 @dataclass(frozen=True)
 class ReviewAddressing(WorkflowStep):
     """
-    A comment on the work branch's pull request saying what was changed for a review
-    comment on the pull request opened upstream, linking it; nothing is written
+    A comment on the work branch's pull request saying what was changed for a review or
+    a comment of one on the pull request opened upstream, linking it; nothing is written
     upstream.
 
     :raises ForeignReviewAddressError: If the address is not on a pull request of the
@@ -485,6 +485,11 @@ class ReviewAddressing(WorkflowStep):
             for thread in snapshot.threads
             for comment in thread.comments
             if comment.database_identifier == number
+        ]
+        addresses += [
+            review.url
+            for review in snapshot.reviews
+            if review.url.endswith(f"-{number}")
         ]
         if not addresses:
             raise UnknownUpstreamCommentError(number, snapshot.url)

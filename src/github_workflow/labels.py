@@ -69,6 +69,21 @@ class PullRequestLabel(DescribedLabel):
     """
 
 
+class IdeaLabel(DescribedLabel):
+    """
+    The labels an issue carries about an idea of the repository's Discussions.
+    """
+
+    PLAN = (
+        "idea: implementation plan",
+        "How an idea from the Discussions is to be built; closed by its pull request",
+        "5319e7",
+    )
+    """
+    The plan for building an idea, which is no finding.
+    """
+
+
 class UpstreamLabel(DescribedLabel):
     """
     The labels a fork's pull request or issue carries about its upstream.

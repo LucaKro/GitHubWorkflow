@@ -16,6 +16,7 @@ from typing import Self
 from domain_model.class_property import classproperty
 from domain_model.git.revisions import BranchName
 from domain_model.github.issue_models import Issue
+from domain_model.github.issue_references import IssueReferences
 from domain_model.github.repository_client import (
     ClosablePullRequests,
     IssueAndPullRequestTracker,
@@ -25,7 +26,12 @@ from domain_model.github.repository_client import (
 from domain_model.github.vocabulary import IssueState, IssueStateReason
 from domain_model.repository import Repository
 
-from github_workflow.command_line import PriorityLevel
+from github_workflow.command_line import (
+    ArgumentName,
+    CommandOption,
+    PriorityLevel,
+    RunnableCommand,
+)
 from github_workflow.exceptions import (
     AlreadyInStageError,
     AlreadyProvenError,
@@ -50,6 +56,7 @@ from github_workflow.report_lines import (
 from github_workflow.report_section import ReportGroup, ReportSection
 from github_workflow.upstream import IssueMoveSuggestion
 from github_workflow.work import (
+    DescriptionRemark,
     PullRequestOpenedLabelling,
     PullRequestRetirement,
     WorkPrecondition,
@@ -638,7 +645,7 @@ class FindingClosing(FindingChange):
         if Evidence.from_issue(issue) is not Evidence.PROVEN or proof is None:
             raise UnprovenFindingCloseError(self.number)
         fix = self.issues.pull_request(self.fixed_by)
-        if not fix.merged or fix.base != self.default_branch:
+        if not fix.is_merged_into(self.default_branch):
             raise FixNotMergedError(self.fixed_by, self.default_branch)
         attempt = self.runner.attempt(proof.test)
         attempt.raise_if_broken()
@@ -660,6 +667,56 @@ class FindingClosing(FindingChange):
             f"closed finding #{self.number}, fixed by #{self.fixed_by}; tell the person "
             f"you closed it"
         )
+
+
+@dataclass(frozen=True)
+class FindingFixRecording(FindingChange):
+    """
+    An open finding closed as completed on the person's word, whether or not it carries
+    a proof, naming the merged pull request that fixed it, and entered in the session
+    log.
+
+    :raises NotAFindingError: If it is no open finding.
+    :raises FixNotMergedError: If the pull request is not merged into the default
+        branch.
+    """
+
+    issues: IssueAndPullRequestTracker
+    """
+    Unlike :attr:`FindingLabelling.issues`, also reads the pull request named as the
+    fix.
+    """
+
+    default_branch: BranchName
+    """
+    The branch the fix has to be merged into.
+    """
+
+    fixed_by: int
+    """
+    The pull request that fixed it.
+    """
+
+    log: SessionLog
+    """
+    Where the close is entered.
+    """
+
+    def run(self) -> str:
+        self.open_finding(FindingStage.open_stages)
+        if not self.issues.pull_request(self.fixed_by).is_merged_into(
+            self.default_branch
+        ):
+            raise FixNotMergedError(self.fixed_by, self.default_branch)
+        self.issues.add_comment(
+            self.number, f"Fixed by #{self.fixed_by}; closed on the person's word."
+        )
+        self.issues.close_issue(self.number, IssueStateReason.COMPLETED)
+        self.log.enter(
+            f"closed finding #{self.number} as fixed by #{self.fixed_by}, on the "
+            f"person's word"
+        )
+        return f"closed finding #{self.number}, fixed by #{self.fixed_by}"
 
 
 # %% closing a session's own pull requests
@@ -925,6 +982,42 @@ class WorkableFinding(WorkPrecondition):
         ):
             raise FindingNotAcceptedError(number)
         self.recheck.run()
+
+
+@dataclass(frozen=True)
+class UnaddressedFindings(DescriptionRemark):
+    """
+    The open, accepted findings a description names although the pull request addresses
+    them in no line, so merging it closes none of them.
+    """
+
+    board: IssueBoard
+    """
+    Lists the findings.
+    """
+
+    repository: Repository
+    """
+    The repository they are on.
+    """
+
+    def remark_on(self, description: str, addressed: Collection[int]) -> str | None:
+        named = IssueReferences(description).numbers_naming(self.repository)
+        named -= set(addressed)
+        if not named:
+            return None
+        accepted = self.board.issues([FindingStage.ACCEPTED], IssueState.OPEN)
+        open_ones = sorted({finding.number for finding in accepted} & named)
+        if not open_ones:
+            return None
+        listed = ", ".join(f"#{number}" for number in open_ones)
+        describe = RunnableCommand.DESCRIBE.usage(CommandOption.FINDING)
+        prove = RunnableCommand.FINDING_PROVE.usage(ArgumentName.NUMBER)
+        return (
+            f"the description names the accepted findings {listed}, which merging it "
+            f"will not close: add each it fixes with `{describe}`, proven with "
+            f"`{prove}` before"
+        )
 
 
 # %% the section

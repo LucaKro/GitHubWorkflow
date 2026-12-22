@@ -165,6 +165,11 @@ class GitWrite(StrEnum):
     Making a checkout of another repository.
     """
 
+    INIT = GitSubcommand.INIT
+    """
+    Starting a repository.
+    """
+
 
 class GitHubCliWrite(StrEnum):
     """
@@ -190,6 +195,21 @@ class GitHubCliWrite(StrEnum):
     PULL_REQUEST_REVIEW = "pr review"
     """
     Submitting a review of a pull request.
+    """
+
+    REPOSITORY_CREATE = "repo create"
+    """
+    Creating a repository.
+    """
+
+    WORKFLOW_RUN = "workflow run"
+    """
+    Starting an Actions workflow.
+    """
+
+    RUN_RERUN = "run rerun"
+    """
+    Running an Actions run's jobs again.
     """
 
 
@@ -380,6 +400,53 @@ class CloneAlternative(WorkflowAlternative):
             f"{clone}`; to review a pull request, then run in the clone `git fetch "
             f"origin +refs/pull/<number>/head:refs/remotes/pull/<number>"
         )
+
+
+@dataclass(frozen=True)
+class RepositoryCreateAlternative(WorkflowAlternative):
+    """
+    Putting a project on GitHub as a new repository, with ``repository create``, which a
+    session runs only when the person asks for it.
+    """
+
+    @classproperty
+    def writes(cls) -> tuple[str, ...]:
+        return GitWrite.INIT, GitHubCliWrite.REPOSITORY_CREATE
+
+    def command_line(self) -> str:
+        return RunnableCommand.REPOSITORY_CREATE.usage(
+            ArgumentName.REPOSITORY, ArgumentName.PATHS
+        )
+
+
+@dataclass(frozen=True)
+class DispatchAlternative(WorkflowAlternative):
+    """
+    Starting an Actions workflow, with ``dispatch``, which a session runs only when the
+    person asks for it.
+    """
+
+    @classproperty
+    def writes(cls) -> tuple[str, ...]:
+        return (GitHubCliWrite.WORKFLOW_RUN,)
+
+    def command_line(self) -> str:
+        return RunnableCommand.DISPATCH.usage(ArgumentName.WORKFLOW, CommandOption.ON)
+
+
+@dataclass(frozen=True)
+class ChecksRerunAlternative(WorkflowAlternative):
+    """
+    Running the failed jobs of the work branch's own pull request again, with ``checks
+    rerun``.
+    """
+
+    @classproperty
+    def writes(cls) -> tuple[str, ...]:
+        return (GitHubCliWrite.RUN_RERUN,)
+
+    def command_line(self) -> str:
+        return RunnableCommand.CHECKS_RERUN.usage()
 
 
 @dataclass(frozen=True)

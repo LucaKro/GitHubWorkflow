@@ -9,10 +9,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from domain_model.git.revisions import BranchName, LocalBranch
+from domain_model.git.revisions import BranchName, Commit, LocalBranch, Revision
 from domain_model.github.repository_client import ForkedRepository
+from domain_model.github.rest_models import RestPullRequest
+from domain_model.github.vocabulary import PullRequestState
 
-from github_workflow.command_line import CommandOption, RunnableCommand
+from github_workflow.command_line import (
+    ArgumentName,
+    CommandOption,
+    RunnableCommand,
+)
 from github_workflow.policy import WritePolicy
 from github_workflow.report_lines import CountedThing, ReportLine, Speaker, Tone
 from github_workflow.report_section import ReportSection
@@ -102,6 +108,19 @@ class BranchFreshening:
         head = tree.head()
         if fetched.is_contained_in(head):
             return []
+        finished = self.finished_pull_request(branch, head, fetched)
+        if finished is not None:
+            start = RunnableCommand.BRANCH_START.usage(ArgumentName.NAME)
+            discard = RunnableCommand.BRANCH_DISCARD.usage()
+            return [
+                ReportLine(
+                    f"{branch}'s pull request {finished.markdown_link} is merged and "
+                    f"the branch holds nothing else, so it is left as it is: start "
+                    f"another with `{start}`, or mark this one for deletion with "
+                    f"`{discard}`",
+                    Tone.NEWS,
+                )
+            ]
         behind = CountedThing.COMMIT.quantify(fetched.commits_ahead(head))
         stale = f"{branch} is {behind} behind {base}"
         if tree.has_uncommitted_changes():
@@ -123,6 +142,24 @@ class BranchFreshening:
             ]
         done = WorkBranchMerge(self.policy).merge(merged, base)
         return [ReportLine(f"{stale}: {done}", Tone.NEWS)]
+
+    def finished_pull_request(
+        self, branch: BranchName, head: Commit, base: Revision
+    ) -> RestPullRequest | None:
+        """
+        :param branch: The work branch.
+        :param head: Its last commit.
+        :param base: The branch it would be merged with, as fetched.
+        :return: Its merged pull request, when none is open and it holds no commit but
+            merges that *base* lacks; ``None`` otherwise.
+        """
+        owner = self.policy.remote.repository.owner
+        pull_requests = self.fork.fork_branch_pull_requests(owner, branch)
+        states = {pull_request.state for pull_request in pull_requests}
+        merged = [each for each in pull_requests if each.merged]
+        if PullRequestState.OPEN in states or not merged:
+            return None
+        return None if head.commits_ahead(base, merges=False) else merged[0]
 
     def base_branch(self, branch: BranchName) -> BranchName:
         """

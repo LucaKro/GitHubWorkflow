@@ -40,6 +40,8 @@ from github_workflow.exceptions import (
     WhyTooLongError,
 )
 from github_workflow.findings import (
+    FindingFixRecording,
+    UnaddressedFindings,
     ClosedBy,
     Evidence,
     FindingAcceptance,
@@ -1258,3 +1260,65 @@ def test_the_summary_leaves_shelved_findings_out() -> None:
 
 def test_a_repository_without_findings_says_nothing() -> None:
     assert FindingsSummary(IssuesInMemory(), ScratchGitHub.owned).lines() == []
+
+
+# %% closing on the person's word
+
+
+def build_fix_recording(
+    board: IssuesInMemory, fixed_by: RestPullRequest
+) -> FindingFixRecording:
+    """
+    :param board: The findings, given the pull request named as the fix.
+    :param fixed_by: The pull request named as the fix.
+    :return: The closing of finding 1 on the person's word.
+    """
+    board.pull_requests[fixed_by.number] = fixed_by
+    return FindingFixRecording(
+        board,
+        1,
+        RepositoriesByOwner.default_branch,
+        fixed_by.number,
+        EntriesInMemory(),
+    )
+
+
+def test_a_finding_without_a_proof_is_closed_on_the_person_s_word() -> None:
+    board = labelled_board(build_finding(1, FindingStage.ACCEPTED, Priority.LOW))
+
+    build_fix_recording(board, fix()).run()
+
+    assert board.writes[-1] == f"close_issue 1 {IssueStateReason.COMPLETED}"
+
+
+def test_a_finding_whose_fix_is_not_merged_stays_open() -> None:
+    board = labelled_board(build_finding(1, FindingStage.ACCEPTED, Priority.LOW))
+
+    with pytest.raises(FixNotMergedError):
+        build_fix_recording(board, fix(merged=False)).run()
+
+    assert board.writes == []
+
+
+# %% findings a description names without addressing them
+
+
+def test_an_accepted_finding_only_named_is_remarked_on() -> None:
+    board = labelled_board(build_finding(1, FindingStage.ACCEPTED, Priority.LOW))
+    findings = UnaddressedFindings(board, ScratchGitHub.owned)
+    named = f"Addresses {ScratchGitHub.owned}#1"
+
+    assert "#1" in findings.remark_on(named, [])
+
+
+@pytest.mark.parametrize(
+    ("description", "addressed"),
+    [("Addresses #1", [1]), ("Changes nothing named", []), ("After #2", [])],
+)
+def test_a_description_leaving_no_accepted_finding_open_is_not_remarked_on(
+    description: str, addressed: list[int]
+) -> None:
+    board = labelled_board(build_finding(1, FindingStage.ACCEPTED, Priority.LOW))
+    findings = UnaddressedFindings(board, ScratchGitHub.owned)
+
+    assert findings.remark_on(description, addressed) is None

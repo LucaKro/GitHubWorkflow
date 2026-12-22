@@ -72,6 +72,14 @@ class IssuesInMemory(ClosablePullRequests):
     The description each issue was filed with, by number.
     """
 
+    unknown_numbers: frozenset[int] = frozenset()
+    """
+    The numbers that are no issue and no pull request of the repository.
+    """
+
+    def missing_numbers(self, numbers: Sequence[int]) -> list[int]:
+        return [number for number in numbers if number in self.unknown_numbers]
+
     def open_pull_requests(self) -> list[RestPullRequest]:
         return list(self.pull_requests.values())
 

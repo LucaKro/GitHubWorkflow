@@ -36,6 +36,7 @@ from domain_model.github.vocabulary import (
 from domain_model.repository import GitHubAddress, Repository
 
 from github_workflow.exceptions import (
+    UnknownIssueNumbersError,
     ForeignRepositoryError,
     ForkBranchDivergedError,
     IssueNotMovableError,
@@ -55,6 +56,7 @@ from github_workflow.settings import WorkflowSettings
 from github_workflow.findings import FindingStage, Priority
 from github_workflow.proofs import FindingTest, Proof
 from github_workflow.upstream import (
+    KnownIssueNumbers,
     Confirmation,
     ForkMainSync,
     IssueUpstreamMove,
@@ -68,6 +70,7 @@ from github_workflow.upstream import (
     UpstreamUpdateSuggestion,
 )
 from github_workflow.work import (
+    RetargetedDescriptions,
     BranchStart,
     CheckoutOtherForkBases,
     OtherForkBases,
@@ -86,7 +89,12 @@ from .issues_in_memory import IssuesInMemory, build_finding
 from .pull_requests import pull_request
 from .repositories_by_owner import RepositoriesByOwner
 from .scratch_github import ForkOf, ScratchGitHub
-from .stacked_pull_requests import DraftsAndStacksInMemory, StackedPullRequestsInMemory
+from .stacked_pull_requests import (
+    DraftsAndStacksInMemory,
+    DraftsInMemory,
+    StackedPullRequestsInMemory,
+    UnendedDescriptions,
+)
 from .test_push_hook import in_claude_code  # noqa: F401  (a fixture)
 from .test_work import (  # noqa: F401  (a fixture)
     DescribedPullRequestsInMemory,
@@ -1312,6 +1320,7 @@ def build_following(
         lambda upstream: UpstreamSearchInMemory(found),
         retired,
         StackPlacement(fork),
+        RetargetedDescriptions(DraftsInMemory(fork.bases), UnendedDescriptions()),
     )
     return section, fork, retired
 
@@ -1683,3 +1692,21 @@ def test_an_issue_without_closing_pull_requests_asks_nothing() -> None:
     issue_move(fork_issues(), IssueIntakeInMemory(), answer).run()
 
     assert answer.questions == []
+
+
+def test_an_issue_naming_a_number_the_fork_lacks_is_not_moved() -> None:
+    issue = replace(fork_issues().open_issues[4], body="Since #117 it reads twice.")
+    fork = IssuesInMemory({4: issue}, unknown_numbers=frozenset({117}))
+    intake = IssueIntakeInMemory()
+
+    with pytest.raises(UnknownIssueNumbersError) as raised:
+        issue_move(fork, intake).run()
+
+    assert (raised.value.numbers, intake.opened, fork.writes) == ((117,), [], [])
+
+
+def test_a_number_a_repository_that_is_no_fork_lacks_is_not_refused() -> None:
+    board = IssuesInMemory(unknown_numbers=frozenset({1}))
+    known = KnownIssueNumbers(ScratchGitHub.owned, board, ForkOf(None))
+
+    assert known.refuse_unknown("The #1 reason") == "The #1 reason"

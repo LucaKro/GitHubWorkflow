@@ -24,6 +24,7 @@ from domain_model.github.repository_client import GitHubRepository
 from domain_model.github.review_comments import ReviewLineComment
 from domain_model.repository import Repository
 
+from github_workflow.actions import WorkflowDispatch
 from github_workflow.cleanup import (
     BranchCleanup,
     BranchDiscard,
@@ -60,6 +61,8 @@ from github_workflow.findings import (
     Priority,
     ProvenFindingFiling,
     WorkableFinding,
+    FindingFixRecording,
+    UnaddressedFindings,
 )
 from github_workflow.freshness import FreshenedStep
 from github_workflow.label_events import (
@@ -68,7 +71,10 @@ from github_workflow.label_events import (
     PickedLabelCompletion,
 )
 from github_workflow.markers import WorkflowMarker
+from github_workflow.new_repository import ProjectPublication
+from github_workflow.notes.loading import NotesFollowingStep
 from github_workflow.notes.saving import NotesSave
+from github_workflow.plans import PlanFiling, WorkablePlan
 from github_workflow.own_pull_request import (
     FailedJobsRerun,
     PullRequestLabelling,
@@ -102,8 +108,8 @@ from github_workflow.upstream import (
     UpstreamDescriptionCopy,
     UpstreamDescriptionUpdate,
     UpstreamProposal,
-    UpstreamSuggestion,
     UpstreamUpdateSuggestion,
+    KnownIssueNumbers,
 )
 from github_workflow.work import (
     BaseMerge,
@@ -130,6 +136,7 @@ from github_workflow.work import (
     StackPlacing,
     StackPruning,
     StackRemoval,
+    WorkPrecondition,
 )
 from github_workflow.why_it_matters import WhyItMattersSection
 from github_workflow.workflow_step import WorkflowStep
@@ -205,6 +212,19 @@ class CommandStep(ClassFamily, ABC):
         text = None if file is None else self.read_file(CommandOption.BODY_FILE, file)
         return self.refuse_markers(text, CommandOption.BODY_FILE)
 
+    @property
+    def body_for_board(self) -> str | None:
+        """
+        :return: :attr:`body`, for an issue on the repository ``--repository`` names,
+            the checkout's without one.
+        :raises UnknownIssueNumbersError: If it names a number alone that a fork does
+            not have.
+        """
+        board = self.session.findings_board(self.arguments.repository)
+        return KnownIssueNumbers(board.repository, board, board).refuse_unknown(
+            self.body
+        )
+
     @staticmethod
     def read_file(option: CommandOption, file: Path) -> str:
         """
@@ -253,19 +273,25 @@ class CommandStep(ClassFamily, ABC):
     @property
     def description_change(self) -> DescriptionChange:
         """
-        :return: What ``--body-file``, ``--why-file``, ``--finding`` and ``--partly``
-            change in a pull request's description.
+        :return: What ``--body-file``, ``--why-file``, ``--plan``, ``--finding`` and
+            ``--partly`` change in a pull request's description.
         :raises AddressedIssueLineError: If the body or the why names an addressed
             issue in a line only the workflow writes.
+        :raises UnknownIssueNumbersError: If either names a number alone that a fork
+            does not have.
         """
+        github = self.session.github
+        known = KnownIssueNumbers(github.repository, github, github)
         why = self.why_it_matters_section
         if why is not None:
+            known.refuse_unknown(why.explanation)
             AddressedIssueNumber.refuse_reference_lines(
                 why.explanation, CommandOption.WHY_FILE
             )
         added = [
             AddressedIssueNumber(number, relation)
             for numbers, relation in (
+                (self.arguments.plan, IssueRelation.FIXES),
                 (self.arguments.finding, IssueRelation.FIXES),
                 (self.arguments.partly, IssueRelation.FIXES_IN_PART),
             )
@@ -273,32 +299,42 @@ class CommandStep(ClassFamily, ABC):
         ]
         return DescriptionChange(
             AddressedIssueNumber.refuse_reference_lines(
-                self.body, CommandOption.BODY_FILE
+                known.refuse_unknown(self.body), CommandOption.BODY_FILE
             ),
             why,
             tuple(added),
         )
 
-    def build_workable_findings(
+    def build_preconditions(
         self, change: DescriptionChange, built_on: str | None
-    ) -> tuple[WorkableFinding, ...]:
+    ) -> tuple[WorkPrecondition, ...]:
         """
         :param change: What the session changes in a pull request's description.
         :param built_on: The open pull request or branch the work builds on, ``None``
             for the default branch.
-        :return: A check, rerunning its proof, for every finding the change addresses.
+        :return: A check for every plan the change addresses, and one rerunning its
+            proof for every finding.
         """
-        if not change.added_issues:
-            return ()
-        session = self.session
+        session, plans = self.session, self.arguments.plan or ()
+        checks = tuple(WorkablePlan(session.github, number) for number in plans)
+        findings = [
+            added.number for added in change.added_issues if added.number not in plans
+        ]
+        if not findings:
+            return checks
         runner = session.proof_runner(self.interpreter, session.named_branch(built_on))
         authors = session.trusted_authors
-        return tuple(
-            WorkableFinding(
-                FindingRecheck(session.github, runner, authors, added.number)
-            )
-            for added in change.added_issues
+        return checks + tuple(
+            WorkableFinding(FindingRecheck(session.github, runner, authors, number))
+            for number in findings
         )
+
+    @property
+    def unaddressed_findings(self) -> UnaddressedFindings:
+        """
+        Remarks on the accepted findings a description names without addressing them.
+        """
+        return UnaddressedFindings(self.session.github, self.session.remote.repository)
 
     @property
     def title(self) -> str | None:
@@ -359,11 +395,25 @@ class FreshenedCommandStep(CommandStep, ABC):
         return FreshenedStep(self.session.freshening, self.step())
 
 
+@dataclass(frozen=True)
+class BranchChangingCommandStep(CommandStep, ABC):
+    """
+    Builds a step that may check out another branch.
+    """
+
+    def prepare_step(self) -> WorkflowStep:
+        """
+        Unlike :meth:`CommandStep.prepare_step`, the notes block follows to the branch
+        the step checks out.
+        """
+        return NotesFollowingStep(self.session.notes_loading, self.step())
+
+
 # %% branches
 
 
 @dataclass(frozen=True)
-class BranchStartStep(CommandStep):
+class BranchStartStep(BranchChangingCommandStep):
     """
     Builds the step ``branch start`` asks for.
     """
@@ -380,7 +430,7 @@ class BranchStartStep(CommandStep):
 
 
 @dataclass(frozen=True)
-class BranchSwitchStep(CommandStep):
+class BranchSwitchStep(BranchChangingCommandStep):
     """
     Builds the step ``branch switch`` asks for.
     """
@@ -394,7 +444,7 @@ class BranchSwitchStep(CommandStep):
 
 
 @dataclass(frozen=True)
-class BranchDiscardStep(CommandStep):
+class BranchDiscardStep(BranchChangingCommandStep):
     """
     Builds the step ``branch discard`` asks for.
     """
@@ -484,19 +534,17 @@ class DraftStep(FreshenedCommandStep):
             self.title,
             "",
             arguments.on,
-            UpstreamSuggestion(
-                session.github,
-                session.remote.repository,
-                session.default_branch(),
-                session.other_fork_bases,
-            ),
+            session.description_ending,
             replacement,
             session.other_fork_bases,
         )
         change = self.description_change
         built_on = None if arguments.on is None else str(arguments.on)
         return DescribedDraftOpening(
-            draft, change, self.build_workable_findings(change, built_on)
+            draft,
+            change,
+            self.build_preconditions(change, built_on),
+            self.unaddressed_findings,
         )
 
 
@@ -515,7 +563,12 @@ class SyncStep(CommandStep):
         if arguments.upstream:
             return ForkMainSync(session.policy, session.github)
         if arguments.base:
-            return BaseMerge(session.policy, session.github, session.placement)
+            return BaseMerge(
+                session.policy,
+                session.github,
+                session.placement,
+                session.retargeted_descriptions,
+            )
         if arguments.clone is not None:
             return CloneSync(arguments.clone)
         if arguments.github:
@@ -540,8 +593,12 @@ class StackOnStep(CommandStep):
         return RunnableCommand.STACK_ON
 
     def step(self) -> WorkflowStep:
+        session, arguments = self.session, self.arguments
         return StackPlacing(
-            self.session.placement, self.arguments.below, self.arguments.above
+            session.placement,
+            arguments.below,
+            arguments.above,
+            session.retargeted_descriptions,
         )
 
 
@@ -558,7 +615,10 @@ class StackOffStep(CommandStep):
     def step(self) -> WorkflowStep:
         session = self.session
         return StackRemoval(
-            session.placement, session.policy.default_branch, self.arguments.number
+            session.placement,
+            session.policy.default_branch,
+            self.arguments.number,
+            session.retargeted_descriptions,
         )
 
 
@@ -573,7 +633,9 @@ class StackPruneStep(CommandStep):
         return RunnableCommand.STACK_PRUNE
 
     def step(self) -> WorkflowStep:
-        return StackPruning(self.session.placement)
+        return StackPruning(
+            self.session.placement, self.session.retargeted_descriptions
+        )
 
 
 @dataclass(frozen=True)
@@ -609,12 +671,7 @@ class DescribeStep(FreshenedCommandStep):
             number,
             None,
             self.title,
-            UpstreamSuggestion(
-                session.github,
-                session.remote.repository,
-                session.default_branch(),
-                session.other_fork_bases,
-            ),
+            session.description_ending,
             repository=session.remote.repository,
         )
         change = replace(
@@ -624,8 +681,9 @@ class DescribeStep(FreshenedCommandStep):
             rewrite,
             change,
             session.issue_labels,
-            self.build_workable_findings(change, None),
+            self.build_preconditions(change, None),
             UpstreamUpdateSuggestion(session.github, session.remote.repository),
+            self.unaddressed_findings,
         )
 
     def prepare_step(self) -> WorkflowStep:
@@ -715,7 +773,7 @@ class FindingFileStep(CommandStep):
             return FindingFiling(
                 board,
                 self.title,
-                self.body,
+                self.body_for_board,
                 self.why_it_matters_section,
                 self.priority,
                 suggestion,
@@ -723,7 +781,7 @@ class FindingFileStep(CommandStep):
         return ProvenFindingFiling(
             board,
             self.title,
-            self.body,
+            self.body_for_board,
             self.why_it_matters_section,
             self.priority,
             suggestion,
@@ -899,7 +957,7 @@ class FindingEditStep(CommandStep):
             board,
             self.arguments.number,
             self.title,
-            self.body,
+            self.body_for_board,
             IssueMoveSuggestion(board.repository, board),
         )
 
@@ -1004,6 +1062,27 @@ class FindingCloseStep(CommandStep):
 
 
 @dataclass(frozen=True)
+class FindingMarkFixedStep(CommandStep):
+    """
+    Builds the step ``finding mark-fixed`` asks for.
+    """
+
+    @classproperty
+    def command(cls) -> RunnableCommand:
+        return RunnableCommand.FINDING_MARK_FIXED
+
+    def step(self) -> WorkflowStep:
+        session, arguments = self.session, self.arguments
+        return FindingFixRecording(
+            session.github,
+            arguments.number,
+            session.default_branch(),
+            arguments.fixed_by,
+            session.session_log,
+        )
+
+
+@dataclass(frozen=True)
 class FindingAutomateStep(CommandStep):
     """
     Builds the step ``finding automate`` asks for.
@@ -1055,6 +1134,30 @@ class IdeaCommentStep(CommandStep):
             DiscussionPosting(session.notes),
             session.remote.repository,
             NumberedDiscussionComment(arguments.number, self.body),
+        )
+
+
+@dataclass(frozen=True)
+class IdeaPlanStep(CommandStep):
+    """
+    Builds the step ``idea plan`` asks for.
+    """
+
+    @classproperty
+    def command(cls) -> RunnableCommand:
+        return RunnableCommand.IDEA_PLAN
+
+    def step(self) -> WorkflowStep:
+        session, arguments = self.session, self.arguments
+        return PlanFiling(
+            session.github,
+            session.github,
+            DiscussionPosting(session.notes),
+            session.remote.repository,
+            arguments.number,
+            self.title,
+            self.body,
+            self.why_it_matters_section,
         )
 
 
@@ -1112,7 +1215,7 @@ class TagFileStep(CommandStep):
             board,
             IssueMoveSuggestion(board.repository, board),
             arguments.title,
-            self.body,
+            self.body_for_board,
             self.why_it_matters_section,
             self.priority,
         )
@@ -1179,6 +1282,50 @@ class CloneStep(CommandStep):
             repository,
             self.session.clone_directory(repository),
             self.session.settings,
+        )
+
+
+@dataclass(frozen=True)
+class DispatchStep(CommandStep):
+    """
+    Builds the step ``dispatch`` asks for.
+    """
+
+    @classproperty
+    def command(cls) -> RunnableCommand:
+        return RunnableCommand.DISPATCH
+
+    def step(self) -> WorkflowStep:
+        arguments = self.arguments
+        github = self.session.findings_board(arguments.repository)
+        return WorkflowDispatch(
+            github,
+            github.repository,
+            arguments.workflow,
+            arguments.on or github.default_branch(),
+        )
+
+
+@dataclass(frozen=True)
+class RepositoryCreateStep(CommandStep):
+    """
+    Builds the step ``repository create`` asks for.
+    """
+
+    @classproperty
+    def command(cls) -> RunnableCommand:
+        return RunnableCommand.REPOSITORY_CREATE
+
+    def step(self) -> WorkflowStep:
+        repository = Repository.parse(self.arguments.repository)
+        return ProjectPublication(
+            repository,
+            self.session.directory,
+            GitHubRepository.from_environment(repository),
+            self.session.settings,
+            self.message,
+            self.arguments.paths,
+            repository.clone_addresses,
         )
 
 

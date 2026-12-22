@@ -108,6 +108,22 @@ class CloneOption(GitOption):
     """
 
 
+class InitOption(GitOption):
+    """
+    The options of ``git init``.
+    """
+
+    QUIET = "--quiet", True
+    """
+    Print nothing but errors.
+    """
+
+    INITIAL_BRANCH = "--initial-branch", False
+    """
+    Name the repository's first branch; takes the name.
+    """
+
+
 class RevParseOption(GitOption):
     """
     The options of ``git rev-parse``.
@@ -401,6 +417,11 @@ class RevListOption(GitOption):
     COUNT = "--count", True
     """
     Print how many commits it lists instead of listing them.
+    """
+
+    NO_MERGES = "--no-merges", True
+    """
+    Leave merge commits out.
     """
 
     NOT = "--not", True
@@ -1126,6 +1147,17 @@ class RemoteReadingCommand(StrEnum):
     GET_URL = "get-url"
     """
     Print a remote's URL.
+    """
+
+
+class RemoteWritingCommand(StrEnum):
+    """
+    The commands of ``git remote`` that write.
+    """
+
+    ADD = "add"
+    """
+    Configure a remote.
     """
 
 

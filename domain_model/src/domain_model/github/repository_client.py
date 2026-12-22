@@ -11,6 +11,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import Enum
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 
@@ -307,6 +308,55 @@ class RepositoryWorkflows(ABC):
         """
         :param branch: A branch.
         :return: The latest runs its pushes and events started, newest first.
+        """
+
+
+@dataclass(frozen=True)
+class DispatchableWorkflows(RepositoryWorkflows, ABC):
+    """
+    A repository's GitHub Actions workflows, which can be started by hand.
+    """
+
+    @abstractmethod
+    def dispatch_workflow(self, workflow: Workflow, branch: BranchName) -> None:
+        """
+        Start a workflow as it is on a branch.
+
+        :param workflow: The workflow.
+        :param branch: The branch it runs on.
+        :raises GitHubRequestFailed: If GitHub refuses, as for a workflow that does not
+            run on ``workflow_dispatch``.
+        """
+
+
+@dataclass(frozen=True)
+class IssueNumbers(ABC):
+    """
+    Which numbers a repository gave to an issue or a pull request.
+    """
+
+    @abstractmethod
+    def missing_numbers(self, numbers: Sequence[int]) -> list[int]:
+        """
+        :param numbers: Numbers a text names.
+        :return: Those that are no issue and no pull request of the repository; where
+            Discussions are on, only those past its newest one, as a lower number may be
+            a discussion's.
+        """
+
+
+@dataclass(frozen=True)
+class RepositoryCreation(ABC):
+    """
+    Creating the repository on GitHub.
+    """
+
+    @abstractmethod
+    def create_private(self) -> None:
+        """
+        Create the repository, empty and private, in the account the calls are made as.
+
+        :raises GitHubRequestFailed: If GitHub refuses, as when it exists already.
         """
 
 
@@ -709,7 +759,9 @@ class IssueAndPullRequestTracker(PullRequestReader, IssueTracker, ABC):
 
 
 @dataclass(frozen=True)
-class ClosablePullRequests(IssueAndPullRequestTracker, PullRequestCloser, ABC):
+class ClosablePullRequests(
+    IssueAndPullRequestTracker, PullRequestCloser, IssueNumbers, ABC
+):
     """
     A repository's pull requests as far as closing them with a comment and a label goes:
     reading and closing them, and its issues and labels, a pull request being an issue
@@ -833,6 +885,8 @@ class GitHubRepository(
     StackHost,
     IssueLabelTracker,
     RerunnableWorkflows,
+    DispatchableWorkflows,
+    RepositoryCreation,
     RepositoryFeatures,
     PullRequestOpener,
     ForkSync,
@@ -1065,6 +1119,42 @@ class GitHubRepository(
         return [
             WorkflowRun.from_json(entry) for entry in listed[RestJSONKey.WORKFLOW_RUNS]
         ]
+
+    def dispatch_workflow(self, workflow: Workflow, branch: BranchName) -> None:
+        self.api.request(
+            "POST",
+            self.route.workflow_dispatches(workflow.file_name),
+            {RestJSONKey.REFERENCE: branch},
+        )
+
+    def missing_numbers(self, numbers: Sequence[int]) -> list[int]:
+        missing = []
+        for number in numbers:
+            path = self.route.issue(number)
+            answer = self.api.attempt("GET", path)
+            if answer.status in (HTTPStatus.NOT_FOUND, HTTPStatus.GONE):
+                missing.append(number)
+                continue
+            answer.raise_if_failed("GET", path)
+        if not missing or not self.discussions_enabled():
+            return missing
+        newest = self.api.get(
+            self.route.issues(
+                **{
+                    QueryParameter.STATE: PullRequestListState.ALL.query,
+                    QueryParameter.PAGE_SIZE: "1",
+                }
+            )
+        )
+        latest = max((entry[RestJSONKey.NUMBER] for entry in newest), default=0)
+        return [number for number in missing if number > latest]
+
+    def create_private(self) -> None:
+        self.api.request(
+            "POST",
+            self.route.own_repositories,
+            {RestJSONKey.NAME: self.repository.name, RestJSONKey.PRIVATE: True},
+        )
 
     def rerun_failed_jobs(self, run: WorkflowRun) -> None:
         self.api.request("POST", self.route.failed_jobs_rerun(run.identifier))

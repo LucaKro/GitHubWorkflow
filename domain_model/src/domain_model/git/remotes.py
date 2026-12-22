@@ -24,6 +24,7 @@ from domain_model.git.options import (
     ReflogReadingCommand,
     RemoteOption,
     RemoteReadingCommand,
+    RemoteWritingCommand,
     SymbolicRefOption,
     UpdateRefOption,
 )
@@ -120,6 +121,20 @@ class Remote:
             else None
         )
         return cls(git, name, url, repository)
+
+    @classmethod
+    def configure(cls, git: GitCommandRunner, name: str, url: str) -> Remote:
+        """
+        Add a remote to a checkout.
+
+        :param git: Runs git in the checkout.
+        :param name: The remote's name.
+        :param url: Where it is fetched from and pushed to.
+        :return: The remote.
+        :raises GitCommandFailed: If the checkout has a remote of that name.
+        """
+        git.run(GitSubcommand.REMOTE, RemoteWritingCommand.ADD, name, url)
+        return cls.from_push_url(git, name, url)
 
     @property
     def location(self) -> str:
@@ -241,6 +256,40 @@ class UnconfiguredRemote(Remote):
     @property
     def location(self) -> str:
         return self.push_url
+
+
+class CredentialRefusal(StrEnum):
+    """
+    The words of git's failures to reach a remote for lack of a credential.
+    """
+
+    NO_USERNAME = "could not read Username"
+    """
+    Nothing supplies a login over HTTPS.
+    """
+
+    NO_PASSWORD = "could not read Password"
+    """
+    Nothing supplies a password over HTTPS.
+    """
+
+    REJECTED = "Authentication failed"
+    """
+    The login supplied over HTTPS is not accepted.
+    """
+
+    NO_KEY = "Permission denied (publickey"
+    """
+    No SSH key is accepted.
+    """
+
+    @classmethod
+    def explains(cls, error_output: str) -> bool:
+        """
+        :param error_output: What a failed git command said.
+        :return: Whether it failed for lack of a credential.
+        """
+        return any(refusal in error_output for refusal in cls)
 
 
 # %% a branch on a remote

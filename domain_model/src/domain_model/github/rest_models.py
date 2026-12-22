@@ -5,6 +5,7 @@ Models of GitHub's REST responses, each parsed into a typed model as it arrives.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import PurePath
 from typing import Any
 
 from domain_model.class_property import classproperty
@@ -159,6 +160,13 @@ class RestPullRequest(JSONModel, HasNumberLink):
             RestJSONKey.BASE,
             RestJSONKey.LABELS,
         )
+
+    def is_merged_into(self, branch: BranchName) -> bool:
+        """
+        :param branch: A branch.
+        :return: Whether the pull request is merged into it.
+        """
+        return self.merged and self.base == branch
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> RestPullRequest:
@@ -358,6 +366,13 @@ class Workflow(JSONModel):
     """
     Whether GitHub runs it.
     """
+
+    @property
+    def file_name(self) -> str:
+        """
+        Its file's name, by which GitHub's API takes it.
+        """
+        return PurePath(self.path).name
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> Workflow:

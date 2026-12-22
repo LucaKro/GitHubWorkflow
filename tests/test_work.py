@@ -21,7 +21,6 @@ from domain_model.git.revisions import BranchName
 from domain_model.git.working_tree import Merge, WorkingTree
 from domain_model.github.exceptions import (
     StackBaseNotOpenError,
-    StackContinuesAboveError,
     UncommentableLineError,
 )
 from domain_model.github.repository_client import (
@@ -85,6 +84,7 @@ from github_workflow.remotes import OwnedRemotes
 from github_workflow.session import WorkflowSession
 from github_workflow.settings import WorkflowSettings
 from github_workflow.work import (
+    RetargetedDescriptions,
     CloneSync,
     CommitUndoing,
     PullRequestComment,
@@ -122,6 +122,7 @@ from .scratch_github import ScratchGitHub
 from .stacked_pull_requests import (
     DraftsAndStacksInMemory,
     DraftsInMemory,
+    UnendedDescriptions,
     StackedPullRequestsInMemory,
 )
 from .test_push_hook import in_claude_code  # noqa: F401  (a fixture)
@@ -567,17 +568,34 @@ def test_a_draft_stacked_on_a_pull_request_targets_its_branch_and_joins_its_stac
     ]
 
 
-def test_a_draft_onto_a_pull_request_others_build_on_opens_nothing(
+def test_a_draft_onto_a_pull_request_others_build_on_stays_beside_them(
     work: WritePolicy,
 ) -> None:
     default = RepositoriesByOwner.default_branch
-    github = DraftsAndStacksInMemory({1: default, 2: default})
+    github = DraftsAndStacksInMemory({1: default, 2: "branch-1"})
     github.existing_stacks.append(Stack(7, default, True, github.build_stack((1, 2))))
 
-    with pytest.raises(StackContinuesAboveError):
-        draft(work, github, 1).run()
+    draft(work, github, 1).run()
 
-    assert [write for write in github.writes if write.startswith("open_draft")] == []
+    assert github.writes == [f"open_draft feature {github.name_branch(1)}"]
+
+
+def test_a_draft_takes_the_place_of_the_stacked_one_it_replaces(
+    work: WritePolicy,
+) -> None:
+    default = RepositoriesByOwner.default_branch
+    github = DraftsAndStacksInMemory({1: default, 4: "branch-1"})
+    github.existing_stacks.append(Stack(7, default, True, github.build_stack((1, 4))))
+    retired = RetiredInMemory()
+
+    replace(draft(work, github, 1), replacement=Replacement(4, retired)).run()
+
+    assert github.writes == [
+        f"open_draft feature {github.name_branch(1)}",
+        "unstack 7",
+        "create_stack [1, 5]",
+    ]
+    assert [number for number, _ in retired.retired] == [4]
 
 
 def test_a_draft_onto_a_pull_request_that_is_not_open_opens_nothing(
@@ -1055,6 +1073,18 @@ def advance_default_branch(
     return other
 
 
+def build_base_merge(work: WritePolicy, branches: BranchStacksInMemory) -> BaseMerge:
+    """
+    :param work: The rules of a clone on a pushed work branch.
+    :param branches: The pull requests opened from its branches, and their stacks.
+    :return: The merge of the default branch into the work branch.
+    """
+    descriptions = RetargetedDescriptions(
+        DraftsInMemory(branches.bases), UnendedDescriptions()
+    )
+    return BaseMerge(work, branches, StackPlacement(branches), descriptions)
+
+
 def base_merge(
     work: WritePolicy, opened: list[RestPullRequest] | None = None
 ) -> BaseMerge:
@@ -1064,7 +1094,7 @@ def base_merge(
     :return: The merge of the default branch into the work branch.
     """
     branches = BranchStacksInMemory({}, opened=opened or [])
-    return BaseMerge(work, branches, StackPlacement(branches))
+    return build_base_merge(work, branches)
 
 
 def test_the_default_branch_s_new_commits_are_merged_into_the_work_branch(
@@ -1238,7 +1268,7 @@ def test_a_branch_higher_in_a_stack_does_not_take_in_the_default_branch(
     before = git.run("rev-parse", "HEAD")
 
     with pytest.raises(StackedBranchMergeError):
-        BaseMerge(work, branches, StackPlacement(branches)).run()
+        build_base_merge(work, branches).run()
 
     assert git.run("rev-parse", "HEAD") == before
 
@@ -1252,7 +1282,7 @@ def test_the_bottom_of_a_stack_takes_in_the_default_branch(
         Stack(1, "main", True, branches.build_stack([3, 4]))
     )
 
-    BaseMerge(work, branches, StackPlacement(branches)).run()
+    build_base_merge(work, branches).run()
 
     git = work.checkout.git
     assert RepositoriesByOwner.is_ancestor(
@@ -1280,13 +1310,35 @@ def test_a_branch_stacked_on_a_merged_one_moves_off_it_and_takes_in_the_default(
         )
     )
 
-    BaseMerge(work, branches, StackPlacement(branches)).run()
+    build_base_merge(work, branches).run()
 
     git = work.checkout.git
     assert branches.bases[4] == RepositoriesByOwner.default_branch
     assert RepositoriesByOwner.is_ancestor(
         git, other.run("rev-parse", "HEAD"), git.run("rev-parse", "HEAD")
     )
+
+
+def test_a_branch_beside_a_stack_does_not_take_in_the_default_branch(
+    work: WritePolicy,
+) -> None:
+    beside = pull_request(4, "feature", base="below")
+    branches = BranchStacksInMemory({}, opened=[beside, pull_request(3, "below")])
+
+    with pytest.raises(StackedBranchMergeError):
+        build_base_merge(work, branches).run()
+
+
+# %% descriptions of retargeted pull requests
+
+
+def test_a_retargeted_pull_request_s_description_ends_for_its_new_base() -> None:
+    github = DraftsInMemory({1: "main"})
+
+    RetargetedDescriptions(github, EndingNamingTheBranch()).follow_base(1)
+
+    ended = EndingNamingTheBranch().append_once("", github.name_branch(1), "main")
+    assert github.writes == [f"set_description 1 {ended}"]
 
 
 def test_the_default_branch_takes_in_nothing(
@@ -1969,6 +2021,19 @@ def test_a_session_s_push_from_a_clone_of_somebody_else_s_repository_is_refused(
     assert repositories.branches(foreign_url) == before
 
 
+def test_a_repository_on_github_is_cloned_over_ssh_before_https(
+    settings: WorkflowSettings, tmp_path: Path
+) -> None:
+    repository = Repository(settings.owner, "project")
+
+    cloning = RepositoryCloning(repository, tmp_path, settings)
+
+    assert cloning.addresses == (
+        f"git@github.com:{repository.full_name}.git",
+        repository.clone_url,
+    )
+
+
 def test_a_clone_from_inside_a_checkout_goes_next_to_it(
     repositories: RepositoriesByOwner, owned_url: str, settings: WorkflowSettings
 ) -> None:
@@ -2059,3 +2124,14 @@ def test_a_clone_from_outside_a_checkout_goes_into_the_directory(
     step = WorkflowSession(tmp_path, settings).step(arguments)
 
     assert step == RepositoryCloning(repository, tmp_path, settings)
+
+
+# %% pushes failing for lack of a credential
+
+
+def test_a_push_without_a_credential_suggests_no_sync() -> None:
+    said = "fatal: could not read Username for 'https://github.com'"
+
+    lacking = PushRefusedError(BranchName("feature"), said).suggest_correction()
+
+    assert lacking != PushRefusedError(BranchName("feature"), "").suggest_correction()

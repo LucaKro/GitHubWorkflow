@@ -10,9 +10,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from domain_model.exceptions import DataclassException
+from domain_model.git.remotes import CredentialRefusal
 from domain_model.git.revisions import BranchName, CommitHash
 
-from github_workflow.command_line import CommandOption, RunnableCommand
+from github_workflow.command_line import (
+    ArgumentName,
+    CommandOption,
+    RunnableCommand,
+)
 from github_workflow.report_lines import CountedThing
 
 if TYPE_CHECKING:
@@ -219,6 +224,12 @@ class PushRefusedError(DataclassException, RuntimeError):
         return f"pushing {self.branch} was refused: {self.detail}"
 
     def suggest_correction(self) -> str:
+        if CredentialRefusal.explains(self.detail):
+            return (
+                "Git has no credential for this remote here. Ask the person to run "
+                "`gh auth setup-git`, or to point the remote at SSH with `git remote "
+                "set-url`, then run the command again."
+            )
         return "Sync the branch first; a push never overwrites what GitHub holds."
 
 
@@ -771,6 +782,104 @@ class UndiscardableBranchError(DataclassException, ValueError):
 
     def suggest_correction(self) -> str:
         return "Name the work branch to discard."
+
+
+@dataclass
+class UnknownIssueNumbersError(DataclassException, ValueError):
+    """
+    Raised when a text on a fork names numbers the fork has no issue or pull request of,
+    which likely mean another repository's.
+    """
+
+    numbers: tuple[int, ...]
+    """
+    The numbers.
+    """
+
+    repository: Repository
+    """
+    The fork.
+    """
+
+    def error_message(self) -> str:
+        named = ", ".join(f"#{number}" for number in self.numbers)
+        return f"{self.repository} has no issue or pull request {named}"
+
+    def suggest_correction(self) -> str:
+        return (
+            "Write another repository's as `owner/name#12`, and correct a finding's "
+            f"text with `{RunnableCommand.FINDING_EDIT.usage(ArgumentName.NUMBER)}`."
+        )
+
+
+@dataclass
+class UnknownWorkflowError(DataclassException, LookupError):
+    """
+    Raised when the Actions workflow to start is none of the repository's.
+    """
+
+    workflow: str
+    """
+    The name or file given.
+    """
+
+    repository: Repository
+    """
+    The repository.
+    """
+
+    file_names: tuple[str, ...]
+    """
+    The files of the workflows it has.
+    """
+
+    def error_message(self) -> str:
+        return f"{self.repository} has no Actions workflow {self.workflow}"
+
+    def suggest_correction(self) -> str:
+        return (
+            f"Name one of its workflows: {', '.join(self.file_names) or 'it has none'}."
+        )
+
+
+@dataclass
+class NotAPlanError(DataclassException, ValueError):
+    """
+    Raised when a pull request is to implement an issue that is no open plan of an idea.
+    """
+
+    number: int
+    """
+    The issue.
+    """
+
+    def error_message(self) -> str:
+        return f"#{self.number} is no open implementation plan of an idea"
+
+    def suggest_correction(self) -> str:
+        return (
+            f"File a plan with `{RunnableCommand.IDEA_PLAN.usage(ArgumentName.NUMBER)}`; "
+            f"name a finding with `{CommandOption.FINDING}`."
+        )
+
+
+@dataclass
+class AlreadyARepositoryError(DataclassException, ValueError):
+    """
+    Raised when a directory is to become a new repository although it belongs to one
+    already.
+    """
+
+    directory: Path
+    """
+    The directory.
+    """
+
+    def error_message(self) -> str:
+        return f"{self.directory} is inside a repository, or has a remote, already"
+
+    def suggest_correction(self) -> str:
+        return "Run the command in the root of a project not on GitHub yet."
 
 
 @dataclass

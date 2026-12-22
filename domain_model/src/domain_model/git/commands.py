@@ -4,7 +4,7 @@ Running git in one checkout, reporting failures rather than swallowing them.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -13,7 +13,13 @@ from domain_model.class_property import classproperty
 from domain_model.commands import CommandResult, CommandRunner
 from domain_model.environment import GitVariable
 from domain_model.git.exceptions import GitCommandFailed
-from domain_model.git.options import CloneOption, GitGlobalOption, RevParseOption
+from domain_model.git.options import (
+    CloneOption,
+    ConfigOption,
+    GitGlobalOption,
+    InitOption,
+    RevParseOption,
+)
 from domain_model.git.subcommands import GitSubcommand
 from domain_model.programs import Program
 
@@ -106,6 +112,49 @@ class GitCommandRunner:
             GitSubcommand.CLONE, CloneOption.QUIET, url, str(checkout)
         )
         return cls(checkout)
+
+    def first_reachable(self, urls: Sequence[str]) -> str:
+        """
+        :param urls: Addresses of one repository, the preferred one first.
+        :return: The first git can read from without asking anyone, the last one when it
+            can read from none. SSH gives up on a host that does not answer, unless the
+            person configured a command of their own for it.
+        """
+        own_command = (
+            GitVariable.SSH_COMMAND.read() is not None
+            or self.attempt(
+                GitSubcommand.CONFIG, ConfigOption.GET, "core.sshCommand"
+            ).succeeded
+        )
+        unattended = "ssh -o BatchMode=yes -o ConnectTimeout=10"
+        environment = {} if own_command else {GitVariable.SSH_COMMAND: unattended}
+        return next(
+            (
+                url
+                for url in urls[:-1]
+                if self.attempt(
+                    GitSubcommand.LS_REMOTE, url, environment=environment
+                ).succeeded
+            ),
+            urls[-1],
+        )
+
+    @classmethod
+    def create_repository(cls, directory: Path, branch: str) -> GitCommandRunner:
+        """
+        Make a directory a repository, its files left as they are.
+
+        :param directory: The directory.
+        :param branch: The repository's first branch.
+        :return: Runs git in it.
+        """
+        git = cls(directory.absolute())
+        git.run(
+            GitSubcommand.INIT,
+            InitOption.QUIET,
+            f"{InitOption.INITIAL_BRANCH}={branch}",
+        )
+        return git
 
     @classmethod
     def from_enclosed_directory(cls, directory: Path) -> GitCommandRunner | None:

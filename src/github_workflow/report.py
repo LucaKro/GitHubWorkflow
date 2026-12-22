@@ -22,6 +22,7 @@ from github_workflow.cleanup import CleanupReminder
 from github_workflow.findings import FindingsSummary
 from github_workflow.freshness import FreshnessReport
 from github_workflow.label_events import LabelsCompletedReport
+from github_workflow.plans import PlansSummary
 from github_workflow.pull_request_overview import PullRequestOverview
 from github_workflow.report_section import ReportSection
 from github_workflow.repository_setup import RepositorySetup
@@ -51,6 +52,11 @@ class SectionName(StrEnum):
     FINDINGS = "findings"
     """
     The findings waiting for the person, once the labels picked on GitHub are completed.
+    """
+
+    PLANS = "plans"
+    """
+    The implementation plans of ideas.
     """
 
     CLEANUP = "cleanup"
@@ -170,6 +176,20 @@ class FindingsBuilder(SectionBuilder):
 
 
 @dataclass(frozen=True)
+class PlansBuilder(SectionBuilder):
+    """
+    Builds the section over the implementation plans of ideas.
+    """
+
+    @classproperty
+    def section_name(cls) -> SectionName:
+        return SectionName.PLANS
+
+    def section(self) -> ReportSection:
+        return PlansSummary(self.session.github, self.session.remote.repository)
+
+
+@dataclass(frozen=True)
 class CleanupBuilder(SectionBuilder):
     """
     Builds the section over the branches ready for deletion.
@@ -215,6 +235,7 @@ class UpstreamMergesBuilder(SectionBuilder):
             GitHubRepository.from_environment,
             self.session.session_closing,
             self.session.placement,
+            self.session.retargeted_descriptions,
         )
 
 

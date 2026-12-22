@@ -153,15 +153,18 @@ class Revision(ABC):
             other.revision_name,
         ).succeeded
 
-    def commits_ahead(self, base: Revision) -> int:
+    def commits_ahead(self, base: Revision, *, merges: bool = True) -> int:
         """
         :param base: Another revision.
+        :param merges: Whether merge commits count.
         :return: How many commits this one holds that *base* lacks.
         """
+        counted = [] if merges else [RevListOption.NO_MERGES]
         return int(
             self.git.run(
                 GitSubcommand.REV_LIST,
                 RevListOption.COUNT,
+                *counted,
                 f"{base.revision_name}..{self.revision_name}",
             )
         )
