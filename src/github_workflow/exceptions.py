@@ -13,6 +13,7 @@ from domain_model.exceptions import DataclassException
 from domain_model.git.revisions import BranchName
 
 from github_workflow.command_line import CommandOption, RunnableCommand
+from github_workflow.report_lines import CountedThing
 
 if TYPE_CHECKING:
     from domain_model.code_version import CodeVersion
@@ -433,7 +434,12 @@ class UnbuildablePullRequestError(DataclassException, ValueError):
         return f"cannot build on #{self.number}: {self.reason}"
 
     def suggest_correction(self) -> str:
-        return "Build on an open pull request whose branch is on the same repository."
+        prune = RunnableCommand.STACK_PRUNE.usage()
+        return (
+            "Build on an open pull request whose branch is on the same repository. If "
+            "the work branch's pull request is stacked on this one, merged or closed, "
+            f"move it off with `{prune}`."
+        )
 
 
 @dataclass
@@ -770,7 +776,8 @@ class UndiscardableBranchError(DataclassException, ValueError):
 @dataclass
 class NothingToDiscardError(DataclassException, LookupError):
     """
-    Raised when the branch to discard is not on GitHub, so there is nothing to delete.
+    Raised when the branch to discard is neither on GitHub nor in the checkout, so there
+    is nothing to delete.
     """
 
     branch: BranchName
@@ -779,10 +786,41 @@ class NothingToDiscardError(DataclassException, LookupError):
     """
 
     def error_message(self) -> str:
-        return f"{self.branch} is not on GitHub, so there is nothing to delete"
+        return (
+            f"{self.branch} is neither on GitHub nor in the checkout, so there is "
+            f"nothing to delete"
+        )
 
     def suggest_correction(self) -> str:
-        return "Only a branch on GitHub is discarded; leave this one as it is."
+        return "Check the branch's name."
+
+
+@dataclass
+class UnpublishedCommitsDiscardError(DataclassException, ValueError):
+    """
+    Raised when the branch to discard is only in the checkout and holds commits no other
+    branch has, which deleting it would lose.
+    """
+
+    branch: BranchName
+    """
+    The branch.
+    """
+
+    commit_count: int
+    """
+    How many of its commits no other branch has.
+    """
+
+    def error_message(self) -> str:
+        commits = CountedThing.COMMIT.quantify(self.commit_count)
+        return (
+            f"{self.branch} is not on GitHub and holds {commits} no other branch has, "
+            f"so it is kept"
+        )
+
+    def suggest_correction(self) -> str:
+        return "Ask the person whether its commits may be lost; then they delete it."
 
 
 # %% text for GitHub

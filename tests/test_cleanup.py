@@ -40,7 +40,11 @@ from github_workflow.cleanup import (
 )
 from github_workflow.command_line import RunnableCommand, WorkflowCommand
 from github_workflow.environment import WorkflowVariable
-from github_workflow.exceptions import NothingToDiscardError, UndiscardableBranchError
+from github_workflow.exceptions import (
+    NothingToDiscardError,
+    UndiscardableBranchError,
+    UnpublishedCommitsDiscardError,
+)
 from github_workflow.locations import NotesFile, PluginDataDirectory
 from github_workflow.notes.branch import NotesBranch
 from github_workflow.policy import WritePolicy
@@ -447,14 +451,39 @@ def test_discarding_the_default_branch_is_refused(
         discard(policy, notes, name=policy.default_branch).run()
 
 
-def test_discarding_a_branch_github_lacks_is_refused(
+def test_discarding_a_branch_neither_github_nor_the_checkout_has_is_refused(
+    repositories: RepositoriesByOwner, owned_url: str, settings: WorkflowSettings
+) -> None:
+    policy, notes = pushed_work(repositories, owned_url, settings)
+
+    with pytest.raises(NothingToDiscardError):
+        discard(policy, notes, name=BranchName("nowhere")).run()
+
+
+def test_a_local_branch_without_commits_of_its_own_is_deleted(
     repositories: RepositoriesByOwner, owned_url: str, settings: WorkflowSettings
 ) -> None:
     policy, notes = pushed_work(repositories, owned_url, settings)
     BranchStart(policy, BranchName("never-pushed")).run()
 
-    with pytest.raises(NothingToDiscardError):
+    discard(policy, notes).run()
+
+    git = policy.checkout.git
+    assert git.run("branch", "--list", "never-pushed") == ""
+    assert git.run("branch", "--show-current") == policy.default_branch
+
+
+def test_a_local_branch_with_commits_of_its_own_is_kept(
+    repositories: RepositoriesByOwner, owned_url: str, settings: WorkflowSettings
+) -> None:
+    policy, notes = pushed_work(repositories, owned_url, settings)
+    BranchStart(policy, BranchName("never-pushed")).run()
+    CommitWork(policy, "Keep", [write(policy.checkout, "kept.txt")]).run()
+
+    with pytest.raises(UnpublishedCommitsDiscardError):
         discard(policy, notes).run()
+
+    assert policy.checkout.git.run("branch", "--show-current") == "never-pushed"
 
 
 # %% clones of somebody else's repositories

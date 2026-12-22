@@ -978,6 +978,24 @@ class BranchStacksInMemory(
     """
 
 
+@dataclass(frozen=True)
+class BranchStacksOnMergedPullRequests(BranchStacksInMemory):
+    """
+    The stand-in, with some of its pull requests merged.
+    """
+
+    merged: frozenset[int] = frozenset()
+    """
+    The pull requests that are merged.
+    """
+
+    def pull_request(self, number: int) -> RestPullRequest:
+        state = (
+            PullRequestState.MERGED if number in self.merged else PullRequestState.OPEN
+        )
+        return replace(super().pull_request(number), state=state)
+
+
 def advance_default_branch(
     repositories: RepositoriesByOwner, owned_url: str, name: str = "moved.txt"
 ) -> GitCommandRunner:
@@ -1003,7 +1021,8 @@ def base_merge(
     :param opened: The pull requests opened from its branches.
     :return: The merge of the default branch into the work branch.
     """
-    return BaseMerge(work, BranchStacksInMemory({}, opened=opened or []))
+    branches = BranchStacksInMemory({}, opened=opened or [])
+    return BaseMerge(work, branches, StackPlacement(branches))
 
 
 def test_the_default_branch_s_new_commits_are_merged_into_the_work_branch(
@@ -1177,7 +1196,7 @@ def test_a_branch_higher_in_a_stack_does_not_take_in_the_default_branch(
     before = git.run("rev-parse", "HEAD")
 
     with pytest.raises(StackedBranchMergeError):
-        BaseMerge(work, branches).run()
+        BaseMerge(work, branches, StackPlacement(branches)).run()
 
     assert git.run("rev-parse", "HEAD") == before
 
@@ -1191,9 +1210,38 @@ def test_the_bottom_of_a_stack_takes_in_the_default_branch(
         Stack(1, "main", True, branches.build_stack([3, 4]))
     )
 
-    BaseMerge(work, branches).run()
+    BaseMerge(work, branches, StackPlacement(branches)).run()
 
     git = work.checkout.git
+    assert RepositoriesByOwner.is_ancestor(
+        git, other.run("rev-parse", "HEAD"), git.run("rev-parse", "HEAD")
+    )
+
+
+def test_a_branch_stacked_on_a_merged_one_moves_off_it_and_takes_in_the_default(
+    work: WritePolicy, repositories: RepositoriesByOwner, owned_url: str
+) -> None:
+    other = advance_default_branch(repositories, owned_url)
+    below = StackedPullRequestsInMemory.name_branch(3)
+    branches = BranchStacksOnMergedPullRequests(
+        {3: RepositoriesByOwner.default_branch, 4: below},
+        opened=[pull_request(4, "feature", base=below)],
+        merged=frozenset({3}),
+    )
+    [merged_below, stacked] = branches.build_stack([3, 4])
+    branches.existing_stacks.append(
+        Stack(
+            1,
+            RepositoriesByOwner.default_branch,
+            True,
+            [replace(merged_below, state=PullRequestState.MERGED), stacked],
+        )
+    )
+
+    BaseMerge(work, branches, StackPlacement(branches)).run()
+
+    git = work.checkout.git
+    assert branches.bases[4] == RepositoriesByOwner.default_branch
     assert RepositoriesByOwner.is_ancestor(
         git, other.run("rev-parse", "HEAD"), git.run("rev-parse", "HEAD")
     )

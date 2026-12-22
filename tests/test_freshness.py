@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from http import HTTPStatus
 
+from domain_model.git.revisions import BranchName
 from domain_model.github.replayed_api import RecordedAnswer, ReplayedApi
 from domain_model.github.routes import RepositoryRoute
 from domain_model.repository import Repository
@@ -18,7 +19,7 @@ from github_workflow.freshness import BranchFreshening, FreshenedStep
 from github_workflow.policy import WritePolicy
 from github_workflow.report_lines import Tone
 from github_workflow.settings import WorkflowSettings
-from github_workflow.work import BranchSwitch
+from github_workflow.work import BranchStart, BranchSwitch
 from github_workflow.workflow_step import WorkflowStep
 
 from .pull_requests import pull_request
@@ -131,6 +132,39 @@ def test_a_stacked_branch_is_merged_with_the_branch_below(
 
     assert RepositoriesByOwner.is_ancestor(git, below, "HEAD")
     assert not RepositoriesByOwner.is_ancestor(git, elsewhere, "HEAD")
+
+
+def test_a_branch_started_from_another_without_a_pull_request_is_merged_with_it(
+    work: WritePolicy, repositories: RepositoriesByOwner
+) -> None:
+    git = work.checkout.git
+    git.run("push", "--quiet", "origin", f"{RepositoriesByOwner.default_branch}:below")
+    BranchStart(work, BranchName("above"), BranchName("below")).run()
+    below = change_on_github(work, repositories, "below", "b.txt")
+    elsewhere = change_on_github(
+        work, repositories, RepositoriesByOwner.default_branch, "c.txt"
+    )
+
+    build_freshening(work).lines()
+
+    assert RepositoriesByOwner.is_ancestor(git, below, "HEAD")
+    assert not RepositoriesByOwner.is_ancestor(git, elsewhere, "HEAD")
+
+
+def test_a_branch_started_from_one_gone_from_github_is_merged_with_the_default(
+    work: WritePolicy, repositories: RepositoriesByOwner
+) -> None:
+    git = work.checkout.git
+    git.run("push", "--quiet", "origin", f"{RepositoriesByOwner.default_branch}:below")
+    BranchStart(work, BranchName("above"), BranchName("below")).run()
+    git.run("push", "--quiet", "origin", "--delete", "below")
+    changed = change_on_github(
+        work, repositories, RepositoriesByOwner.default_branch, "c.txt"
+    )
+
+    build_freshening(work).lines()
+
+    assert RepositoriesByOwner.is_ancestor(git, changed, "HEAD")
 
 
 def test_an_up_to_date_work_branch_says_nothing(work: WritePolicy) -> None:

@@ -126,6 +126,79 @@ class Wrapper(StrEnum):
     Runs a command repeatedly.
     """
 
+    @property
+    def valued_options(self) -> frozenset[str]:
+        """
+        Its options followed by a value of their own, as a separate word.
+        """
+        match self:
+            case Wrapper.ENV:
+                return frozenset(
+                    option for option in EnvironmentOption if option.takes_value
+                )
+            case Wrapper.SUDO:
+                return frozenset(
+                    {
+                        *("-u", "--user", "-g", "--group", "-h", "--host"),
+                        *("-p", "--prompt", "-C", "--close-from", "-D", "--chdir"),
+                        *("-r", "--role", "-t", "--type", "-U", "--other-user"),
+                        *("-T", "--command-timeout", "-R", "--chroot"),
+                    }
+                )
+            case Wrapper.TIME:
+                return frozenset({"-f", "--format", "-o", "--output"})
+            case Wrapper.EXEC:
+                return frozenset({"-a"})
+            case Wrapper.NICE:
+                return frozenset({"-n", "--adjustment"})
+            case Wrapper.TIMEOUT:
+                return frozenset({"-s", "--signal", "-k", "--kill-after"})
+            case Wrapper.XARGS:
+                return frozenset(
+                    {
+                        *("-a", "--arg-file", "-d", "--delimiter", "-E", "-I"),
+                        *("-L", "--max-lines", "-n", "--max-args", "-P"),
+                        *("--max-procs", "-s", "--max-chars", "--process-slot-var"),
+                    }
+                )
+            case Wrapper.WATCH:
+                return frozenset({"-n", "--interval"})
+        return frozenset()
+
+    @property
+    def operand_count(self) -> int:
+        """
+        How many words after its options it reads as its own before the command it
+        runs, as ``timeout``'s duration.
+        """
+        return 1 if self is Wrapper.TIMEOUT else 0
+
+    def command_start(self, arguments: Sequence[str]) -> int:
+        """
+        :param arguments: Its arguments, its options and the command it runs.
+        :return: The position of the word naming the program it runs, past its options,
+            their values, its operands and, for ``env``, variable assignments; the
+            number of arguments when it runs none.
+        """
+        operands = self.operand_count
+        options_ended = False
+        index = 0
+        while index < len(arguments):
+            argument = arguments[index]
+            if not options_ended and argument == "--":
+                options_ended = True
+                index += 1
+            elif not options_ended and argument.startswith("-") and argument != "-":
+                index += 2 if argument in self.valued_options else 1
+            elif self is Wrapper.ENV and CommandLine.assignment.fullmatch(argument):
+                index += 1
+            elif operands:
+                operands -= 1
+                index += 1
+            else:
+                return index
+        return len(arguments)
+
 
 class VariableExport(StrEnum):
     """
@@ -467,6 +540,16 @@ class EnvironmentOption(StrEnum):
     DIRECTORY_LONG = "--chdir", False, True
     """
     Runs the command in the directory it is followed by.
+    """
+
+    SPLIT_STRING = "-S", False, True
+    """
+    Runs the command line it is followed by, split into words.
+    """
+
+    SPLIT_STRING_LONG = "--split-string", False, True
+    """
+    Runs the command line it is followed by, split into words.
     """
 
 
@@ -1000,3 +1083,43 @@ class SimpleCommand:
         What follows the program's name.
         """
         return list(self.words[self.program_start + 1 :])
+
+
+# %% one word
+
+
+@dataclass(frozen=True)
+class ShellWord:
+    """
+    One word of a command line as written, before the shell expands it.
+    """
+
+    text: str
+    """
+    The word, quotes removed.
+    """
+
+    @classproperty
+    def expansion(cls) -> re.Pattern[str]:
+        """
+        A parameter expansion or command substitution, which the shell replaces with
+        text the line does not show.
+        """
+        return re.compile(
+            r"\$(\{[^}]*\}|\([^)]*\)|[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!-])"
+        )
+
+    def may_name(self, program: str) -> bool:
+        """
+        :param program: A program's name.
+        :return: Whether the word, once expanded, may name the program, alone or as a
+            path's last component.
+        """
+        found = list(self.expansion.finditer(self.text))
+        if not found:
+            return PurePath(self.text).name == program
+        suffix = self.text[found[-1].end() :]
+        if "/" in suffix:
+            return PurePath(suffix).name == program
+        prefix = self.text[: found[0].start()].rpartition("/")[2]
+        return program.startswith(prefix) and program.endswith(suffix)

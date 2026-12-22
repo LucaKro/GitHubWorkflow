@@ -112,6 +112,36 @@ def test_a_revision_s_file_is_read_as_it_records_it(
     )
 
 
+# %% local branches
+
+
+def test_a_branch_s_commits_no_other_branch_holds_are_counted(
+    checkout: GitCommandRunner,  # noqa: F811
+) -> None:
+    create_branch_with_commit(checkout, "feature", "main", "feature.txt")
+
+    assert LocalBranch(checkout, BranchName("feature")).unpublished_commit_count() == 1
+
+
+def test_a_branch_whose_commits_another_holds_has_none_of_its_own(
+    checkout: GitCommandRunner,  # noqa: F811
+) -> None:
+    checkout.run("branch", "feature")
+
+    assert LocalBranch(checkout, BranchName("feature")).unpublished_commit_count() == 0
+
+
+def test_a_deleted_branch_resolves_to_no_commit(
+    checkout: GitCommandRunner,  # noqa: F811
+) -> None:
+    checkout.run("branch", "feature")
+    branch = LocalBranch(checkout, BranchName("feature"))
+
+    branch.delete()
+
+    assert branch.commit_or_none() is None
+
+
 # %% files to commit
 
 

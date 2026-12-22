@@ -151,6 +151,12 @@ class DatasetLocation(PathEnumeration):
     The body of a refused call.
     """
 
+    PENDING_REVIEW_REFUSAL = DIRECTORY / "api" / "pending-review-refusal.json"
+    """
+    The body of a review write refused while the account has a pending review on the
+    pull request.
+    """
+
     GH_STUB = DIRECTORY / "stubs" / "gh.sh"
     """
     A ``gh`` that only answers ``gh auth token``, with ``STUB_TOKEN``.

@@ -355,6 +355,16 @@ class StackSubcommand(StrEnum):
     Put the second pull request on top of the first.
     """
 
+    OFF = "off"
+    """
+    Take a pull request out of its stack, pointing it at the default branch.
+    """
+
+    PRUNE = "prune"
+    """
+    Take merged and closed pull requests out of the stacks they sit in.
+    """
+
 
 class NotesSubcommand(StrEnum):
     """
@@ -1246,6 +1256,27 @@ class RunnableCommand(CommandSpecification, Enum):
     )
     """
     ``stack on``.
+    """
+
+    STACK_OFF = (
+        (WorkflowCommand.STACK, StackSubcommand.OFF),
+        "point number at the default branch, out of its stack; what is stacked on it "
+        "stays on it",
+        SessionRunsOnPersonsWord(),
+        (CommandArgument(ArgumentName.NUMBER, "number", value_type=int),),
+    )
+    """
+    ``stack off``.
+    """
+
+    STACK_PRUNE = (
+        (WorkflowCommand.STACK, StackSubcommand.PRUNE),
+        "take merged and closed pull requests out of the stacks, pointing what sat on "
+        "each at the branch below it",
+        SessionRuns(),
+    )
+    """
+    ``stack prune``.
     """
 
     NOTES_SAVE = (

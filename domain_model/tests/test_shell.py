@@ -5,7 +5,9 @@ it runs.
 
 from __future__ import annotations
 
-from domain_model.shell import CommandLine, SimpleCommand
+import pytest
+
+from domain_model.shell import CommandLine, ShellWord, SimpleCommand, Wrapper
 
 # %% splitting a line
 
@@ -75,3 +77,43 @@ def test_a_command_s_program_stands_past_its_assignments():
 
 def test_a_program_is_named_without_its_directory():
     assert SimpleCommand(["/usr/bin/git", "log"]).program == "git"
+
+
+# %% the command a wrapper runs
+
+
+@pytest.mark.parametrize(
+    ("wrapper", "arguments", "start"),
+    [
+        (Wrapper.TIMEOUT, ["600", "make", "$OUT"], 1),
+        (Wrapper.TIMEOUT, ["-s", "KILL", "-k", "5", "600", "make"], 5),
+        (Wrapper.SUDO, ["-u", "someone", "make"], 2),
+        (Wrapper.ENV, ["-C", "build", "A=1", "make"], 3),
+        (Wrapper.NICE, ["-n", "10", "--", "make"], 3),
+        (Wrapper.NOHUP, [], 0),
+    ],
+)
+def test_a_wrapper_s_command_starts_past_its_options_and_operands(
+    wrapper: Wrapper, arguments: list[str], start: int
+):
+    assert wrapper.command_start(arguments) == start
+
+
+# %% what a word may expand to
+
+
+@pytest.mark.parametrize(
+    ("word", "expected"),
+    [
+        ("$X", True),
+        ("${X}", True),
+        ("g$X", True),
+        ("$X/git", True),
+        ("/usr/bin/$X", True),
+        ("{s+=$2}", False),
+        ("$S/rootdoc", False),
+        ("make$X", False),
+    ],
+)
+def test_a_word_may_name_git_only_where_its_text_allows(word: str, expected: bool):
+    assert ShellWord(word).may_name("git") is expected

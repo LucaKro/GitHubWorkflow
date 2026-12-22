@@ -46,6 +46,7 @@ from domain_model.shell import (
     FileWritingProgram,
     InertProgram,
     Shell,
+    ShellWord,
     SimpleCommand,
     VariableAssignment,
     VariableExport,
@@ -732,6 +733,17 @@ class CommandGuard:
             f"checkout's push hook"
         )
 
+    @staticmethod
+    def may_expand_to_git(word: str) -> bool:
+        """
+        :param word: The word naming a program.
+        :return: Whether it holds an expansion and, once expanded, may name git or gh.
+        """
+        expanded = ShellWord(word)
+        return bool(expanded.expansion.search(word)) and any(
+            expanded.may_name(program) for program in (Program.GIT, Program.GITHUB_CLI)
+        )
+
     def denial(self, command_line: str) -> Denial | None:
         """
         :param command_line: A Bash command line.
@@ -757,7 +769,9 @@ class CommandGuard:
             )
         judge = replace(self, enclosing_line_names_git=mentions_git)
         for command in line.simple_commands():
-            if mentions_git and "$" in command.program:
+            start = command.program_start
+            program_words = command.words[start : start + 1]
+            if mentions_git and any(map(self.may_expand_to_git, program_words)):
                 return Denial(
                     "a program named by an expansion could be git or gh",
                     saw_write=False,
@@ -859,8 +873,7 @@ class CommandGuard:
         """
         if wrapper is Wrapper.ENV and self._drops_marker(arguments):
             return self.marker_change
-        judged = {*Program, *Shell, *Wrapper}
-        for index, argument in enumerate(arguments):
+        for argument in arguments:
             if " " in argument:
                 reason = self.denial(argument)
                 if reason is not None:
@@ -869,24 +882,22 @@ class CommandGuard:
                 argument
             ):
                 return Denial("setting git's environment can make it run a program")
-            names_program_by_expansion = (
-                "$" in argument and not CommandLine.assignment.fullmatch(argument)
+        start = wrapper.command_start(arguments)
+        if start == len(arguments):
+            return None
+        program_word = arguments[start]
+        if self.enclosing_line_names_git and self.may_expand_to_git(program_word):
+            return Denial(
+                f"a program {wrapper} runs, named by an expansion, could be git or gh",
+                saw_write=False,
             )
-            if self.enclosing_line_names_git and names_program_by_expansion:
-                return Denial(
-                    f"a program {wrapper} runs, named by an expansion, could be git "
-                    f"or gh",
-                    saw_write=False,
-                )
-            program = PurePath(argument).name
-            if wrapper is Wrapper.XARGS and program in Program:
-                return Denial(
-                    f"xargs gives {program} arguments the guard cannot see",
-                    saw_write=False,
-                )
-            if program in judged or WorkflowInvocation.may_run_workflow(program):
-                return self.command_denial(SimpleCommand(arguments[index:]))
-        return None
+        program = PurePath(program_word).name
+        if wrapper is Wrapper.XARGS and program in Program:
+            return Denial(
+                f"xargs gives {program} arguments the guard cannot see",
+                saw_write=False,
+            )
+        return self.command_denial(SimpleCommand(arguments[start:]))
 
     @staticmethod
     def _drops_marker(arguments: list[str]) -> bool:

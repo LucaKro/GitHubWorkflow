@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from domain_model.git.revisions import BranchName
+from domain_model.git.revisions import BranchName, LocalBranch
 from domain_model.github.repository_client import ForkedRepository
 
 from github_workflow.command_line import CommandOption, RunnableCommand
@@ -17,7 +17,7 @@ from github_workflow.policy import WritePolicy
 from github_workflow.report_lines import CountedThing, ReportLine, Speaker, Tone
 from github_workflow.report_section import ReportSection
 from github_workflow.upstream import ForkMainSync
-from github_workflow.work import WorkBranchMerge
+from github_workflow.work import BranchSetting, WorkBranchMerge
 from github_workflow.workflow_step import WorkflowStep
 
 # %% bringing branches up to date
@@ -127,15 +127,23 @@ class BranchFreshening:
     def base_branch(self, branch: BranchName) -> BranchName:
         """
         :param branch: The work branch.
-        :return: The branch its open pull request targets, the default branch when it
-            has none.
+        :return: The branch its open pull request targets; without one, the branch it
+            was started from while GitHub still has that, or else the default branch.
         """
         owner = self.policy.remote.repository.owner
         targets = [
             pull_request.base
             for pull_request in self.fork.open_fork_branch_pull_requests(owner, branch)
         ]
-        return targets[0] if targets else self.policy.default_branch
+        if targets:
+            return targets[0]
+        started_from = LocalBranch(self.policy.checkout.git, branch).read_setting(
+            BranchSetting.STARTED_FROM
+        )
+        if started_from is None:
+            return self.policy.default_branch
+        start = self.policy.remote.branch(BranchName(started_from))
+        return start.name if start.exists() else self.policy.default_branch
 
 
 # %% before a command

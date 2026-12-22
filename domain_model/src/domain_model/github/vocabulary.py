@@ -146,6 +146,17 @@ class GraphQLDocument(StrEnum):
         return self.path.read_text()
 
 
+class GitHubRefusal(StrEnum):
+    """
+    The words of GitHub's refusals that tell one cause apart from the others.
+    """
+
+    PENDING_REVIEW = "can only have one pending review per pull request"
+    """
+    The account has a review on the pull request that was started and not submitted.
+    """
+
+
 class GitHubVocabulary(StrEnum):
     """
     A fixed set of values GitHub reports, read by member name or by value.

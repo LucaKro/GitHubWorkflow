@@ -125,6 +125,8 @@ from github_workflow.work import (
     Replacement,
     RepositoryCloning,
     StackPlacing,
+    StackPruning,
+    StackRemoval,
 )
 from github_workflow.why_it_matters import WhyItMattersSection
 from github_workflow.workflow_step import WorkflowStep
@@ -496,7 +498,7 @@ class SyncStep(CommandStep):
         if arguments.upstream:
             return ForkMainSync(session.policy, session.github)
         if arguments.base:
-            return BaseMerge(session.policy, session.github)
+            return BaseMerge(session.policy, session.github, session.placement)
         if arguments.github:
             return GitHubCopyMerge(session.policy)
         if arguments.on is not None:
@@ -522,6 +524,37 @@ class StackOnStep(CommandStep):
         return StackPlacing(
             self.session.placement, self.arguments.below, self.arguments.above
         )
+
+
+@dataclass(frozen=True)
+class StackOffStep(CommandStep):
+    """
+    Builds the step ``stack off`` asks for.
+    """
+
+    @classproperty
+    def command(cls) -> RunnableCommand:
+        return RunnableCommand.STACK_OFF
+
+    def step(self) -> WorkflowStep:
+        session = self.session
+        return StackRemoval(
+            session.placement, session.policy.default_branch, self.arguments.number
+        )
+
+
+@dataclass(frozen=True)
+class StackPruneStep(CommandStep):
+    """
+    Builds the step ``stack prune`` asks for.
+    """
+
+    @classproperty
+    def command(cls) -> RunnableCommand:
+        return RunnableCommand.STACK_PRUNE
+
+    def step(self) -> WorkflowStep:
+        return StackPruning(self.session.placement)
 
 
 @dataclass(frozen=True)

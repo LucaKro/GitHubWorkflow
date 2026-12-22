@@ -229,6 +229,26 @@ class GitHubRequestFailed(ExternalCallFailed):
         return f"{self.method} {self.path}"
 
 
+@dataclass
+class PendingReviewError(GitHubRequestFailed):
+    """
+    Raised when GitHub refuses a write to a pull request's reviews because the account
+    has a review on it that was started and not submitted.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"{self.call} was refused: the account has a pending review on this pull "
+            f"request, started on GitHub and not submitted"
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "Ask the person to submit or discard their pending review on GitHub, then "
+            "run the command again."
+        )
+
+
 # %% reading a fetched pull request
 
 

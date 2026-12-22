@@ -22,3 +22,7 @@ curl -X POST "https://$HOST/repos/a/b"
 curl -K config
 curl -sK config
 wget --execute=post_data=x https://example.com
+X=git; timeout -s KILL 5 $X push origin main
+X=git; nice -n 10 $X push origin main
+X=it; git status; g$X push origin main
+X=/usr/bin; $X/git push origin main
