@@ -18,6 +18,8 @@ from domain_model.github.rest_models import RestPullRequest
 from domain_model.github.stack_models import Stack, StackedPullRequest
 from domain_model.github.vocabulary import PullRequestState
 
+from github_workflow.work import DescriptionEnding
+
 from .pull_requests import pull_request
 from .repositories_by_owner import RepositoriesByOwner
 
@@ -169,3 +171,22 @@ class DraftsInMemory(DraftsAndStacksInMemory, RewritablePullRequests):
 
     def default_branch(self) -> BranchName:
         return RepositoriesByOwner.default_branch
+
+
+# %% descriptions
+
+
+@dataclass(frozen=True)
+class UnendedDescriptions(DescriptionEnding):
+    """
+    Ends no description with anything.
+    """
+
+    def append_once(
+        self,
+        body: str,
+        branch: BranchName,
+        base: BranchName,
+        labels: Sequence[str] = (),
+    ) -> str:
+        return body

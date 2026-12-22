@@ -234,6 +234,18 @@ class RepositoryRoute:
         :return: Its workflow runs, newest first."""
         return f"{self.root}/actions/runs?{urlencode({QueryParameter.BRANCH: branch})}"
 
+    @classproperty
+    def own_repositories(cls) -> str:
+        """
+        The repositories of the account the calls are made as.
+        """
+        return "user/repos"
+
+    def workflow_dispatches(self, file_name: str) -> str:
+        """:param file_name: The name of a workflow's file.
+        :return: Where the workflow is started by hand."""
+        return f"{self.workflows}/{file_name}/dispatches"
+
     def failed_jobs_rerun(self, run: int) -> str:
         """:param run: The identifier of a workflow run.
         :return: Where its failed jobs are run again."""

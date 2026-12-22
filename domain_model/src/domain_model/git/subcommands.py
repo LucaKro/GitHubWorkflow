@@ -145,6 +145,11 @@ class GitSubcommand(StrEnum):
     Lists, creates or deletes tags; reads when it lists them.
     """
 
+    INIT = "init"
+    """
+    Makes a directory a repository.
+    """
+
     REMOTE = "remote"
     """
     Lists or changes remotes; reads when it lists remotes or shows one.

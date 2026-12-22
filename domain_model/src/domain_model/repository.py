@@ -215,6 +215,19 @@ class Repository:
         """
         return f"{root}/{self.full_name}.git"
 
+    @property
+    def clone_addresses(self) -> tuple[str, str]:
+        """:return: The addresses git clones and pushes this repository at: over SSH,
+        and over HTTPS."""
+        return f"git@{RemoteHost.GITHUB}:{self.full_name}.git", self.clone_url
+
+    def discussion_url(self, number: int) -> str:
+        """
+        :param number: The discussion's number.
+        :return: The discussion's page on GitHub.
+        """
+        return f"{self.url}/discussions/{number}"
+
     def pull_request_url(self, number: int) -> str:
         """
         :param number: The pull request's number.

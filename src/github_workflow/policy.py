@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from functools import cached_property
 
-from domain_model.git.commands import GitIdentity
+from domain_model.git.commands import GitCommandRunner, GitIdentity
 from domain_model.git.identity import PersonIdentity
 from domain_model.git.revisions import BranchName
 from domain_model.github.repository_client import RepositoryDetails
@@ -69,6 +69,40 @@ class AssistantMarker(StrEnum):
         domain = person.domain
         on_the_domain = domain == cls.ANTHROPIC or domain.endswith(f".{cls.ANTHROPIC}")
         return on_the_domain or person.name.casefold() == cls.CLAUDE
+
+
+@dataclass(frozen=True)
+class CommitAttribution:
+    """
+    Whom the commits made in one checkout credit.
+    """
+
+    git: GitCommandRunner
+    """
+    Runs git in the checkout.
+    """
+
+    def compose_message(self, message: str) -> str:
+        """
+        :param message: The message asked for.
+        :return: It, acknowledging the assistant's help.
+        :raises AssistantCreditError: If the commit's author or committer, or a trailer
+            of the message, credits an assistant.
+        """
+        for identity in GitIdentity:
+            recorded = self.git.identity(identity)
+            if AssistantMarker.names_an_assistant(recorded):
+                raise AssistantCreditError(recorded)
+        for line in message.splitlines():
+            trailer, _, co_author = line.strip().partition(":")
+            credits_co_author = (
+                f"{trailer.casefold()}:" == Attribution.CO_AUTHOR_TRAILER
+            )
+            if credits_co_author and AssistantMarker.names_an_assistant(co_author):
+                raise AssistantCreditError(line.strip())
+        if Attribution.ACKNOWLEDGEMENT in message:
+            return message
+        return f"{message.rstrip()}\n\n{Attribution.ACKNOWLEDGEMENT}"
 
 
 # %% the rules
@@ -142,17 +176,4 @@ class WritePolicy:
         :raises AssistantCreditError: If the commit's author or committer, or a trailer
             of the message, credits an assistant.
         """
-        for identity in GitIdentity:
-            recorded = self.checkout.git.identity(identity)
-            if AssistantMarker.names_an_assistant(recorded):
-                raise AssistantCreditError(recorded)
-        for line in message.splitlines():
-            trailer, _, co_author = line.strip().partition(":")
-            credits_co_author = (
-                f"{trailer.casefold()}:" == Attribution.CO_AUTHOR_TRAILER
-            )
-            if credits_co_author and AssistantMarker.names_an_assistant(co_author):
-                raise AssistantCreditError(line.strip())
-        if Attribution.ACKNOWLEDGEMENT in message:
-            return message
-        return f"{message.rstrip()}\n\n{Attribution.ACKNOWLEDGEMENT}"
+        return CommitAttribution(self.checkout.git).compose_message(message)

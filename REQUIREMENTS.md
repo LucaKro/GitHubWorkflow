@@ -22,7 +22,8 @@ contradicts one of these changes this file first.
   else. Reading other repositories is allowed. The one write to somebody else's
   repository is `upstream`, which only I run (see below).
 - Reading includes cloning: `clone` clones anyone's repository, so a session can read an
-  upstream's pull request. Every clone it makes carries the workflow's `pre-push` hook,
+  upstream's pull request, over SSH where that works and HTTPS otherwise. Every clone it
+  makes carries the workflow's `pre-push` hook,
   so nothing is pushed from a clone of somebody else's repository, however the push is
   started. The session does not choose where a clone goes: one of my repositories goes
   next to the checkout, somebody else's into the plugin's own data directory, which
@@ -189,8 +190,13 @@ them:
   the run fails.
 - `idea comment` comments on a discussion by its number, the same way, so an idea can
   link to what was filed after it.
-- Where the repository has Discussions turned off, `idea file` and `idea comment`
-  refuse and queue nothing.
+- The plan for building an idea is no finding either: `idea plan <discussion>` files it
+  as an issue labelled `idea: implementation plan`, linked with the discussion both
+  ways, without a priority or a proof. `draft --plan <number>` opens the pull request
+  carrying it out, whose merge closes it, and the session start lists open plans apart
+  from the findings.
+- Where the repository has Discussions turned off, `idea file`, `idea comment` and `idea
+  plan` refuse and write nothing.
 
 ## Tagged comments
 
@@ -229,6 +235,9 @@ them:
 - Saved without being asked whenever they were edited: at the end of every turn and of
   the session, since a cloud session's container can be reclaimed without the session
   ending. A save that fails is shown to me and the edits wait in `CLAUDE.local.md`.
+
+- The notes block follows the checked-out branch: `branch start`, `switch` and `discard`
+  save edits for the branch they were made on, then load the other branch's progress.
 
 ## Cleaning up
 
@@ -389,7 +398,9 @@ is mine to decide - a finding's stage
 (`finding accept`, `shelve`, `reject`), its priority or text (`finding prioritize`,
 `edit`), another pull request's description (`describe <number>`, in any spelling the
 number takes, and only one opened from my repository) or its place in a stack (`stack
-on`, `stack off`), another branch than the checked-out one to discard (`branch discard <name>`),
+on`, `stack off`), closing a finding as fixed without a proof (`finding mark-fixed`),
+starting an Actions workflow (`dispatch`), creating a repository (`repository create`),
+another branch than the checked-out one to discard (`branch discard <name>`),
 a comment on a pull request of my repository, open or closed (`comment <number>`),
 and a review of one, submitted as comments without a verdict (`review submit
 <number>`) - the mod never approves, and a
@@ -435,7 +446,11 @@ Everything else written to GitHub needs me to ask for it.
   workflow writes it, and the lines naming the issues addressed (`Fixes #N`, `Part of
   #N`), only from `--finding`, `--partly` and, on `describe`, `--drop`; a text holding
   such a line is refused, and so is a description saying nowhere why it matters. Every
-  issue number in it names my repository, so it links there wherever it is copied.
+  issue number in it names my repository, so it links there wherever it is copied. On a
+  fork, a text for GitHub naming a number alone that the fork does not have is refused,
+  as is moving an issue upstream that names one: it likely means another repository's.
+- Opening or rewriting a pull request says which accepted findings its description names
+  that merging it will not close.
 - Every finding says why it matters, in at most 600 characters, under its own *Why*
   heading: `finding file` and `tag file` take it as `--why-file`, `finding explain`
   rewrites it, on a session's own, and `finding edit` keeps it.
@@ -446,11 +461,16 @@ Everything else written to GitHub needs me to ask for it.
   restacked and merged by GitHub. `stack off <number>` points a pull request back at
   the default branch, what is stacked on it staying on it; `stack prune` takes merged
   and closed pull requests out of the stacks, pointing each open one above at the
-  branch of the nearest open one below it. `draft --on` checks that the pull request below can
-  take one more on top before it opens anything: a stack is a single line, so one that
-  already has an open pull request on it is refused with no draft opened.
+  branch of the nearest open one below it. `draft --on` checks that the pull request
+  below is open before it opens anything. A GitHub stack is a single line, so a second pull
+  request on the same one, such as an alternative, targets its branch beside the stack;
+  it moves along when the one below is merged. A draft replacing a stacked pull request
+  takes its place in the stack.
   If stacking the draft, or closing the pull request it replaces, fails once the
   draft is open, the refusal names the opened draft, so it is not opened twice.
+- A pull request pointed at another branch has its description end as one onto that
+  branch does, so one now onto a fork's default branch carries the command opening it
+  upstream; the session is told to reread the rest.
 - A work branch takes in the default branch's new commits with `sync --base`: a merge,
   committed as me, never a rebase or a force. That includes the bottom pull request of
   a stack, which targets the default branch, and a branch stacked on a merged or

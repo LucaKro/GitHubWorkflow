@@ -485,6 +485,7 @@ class RestJSONKey(StrEnum):
     HEAD_SHA = "head_sha"
     STATUS = "status"
     REFERENCE = "ref"
+    PRIVATE = "private"
     REPOSITORY = "repo"
     FULL_NAME = "full_name"
     PARENT = "parent"

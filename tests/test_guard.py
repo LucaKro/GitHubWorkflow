@@ -93,6 +93,11 @@ class GuardDataset(PathEnumeration):
     A push after a here-document has ended.
     """
 
+    WATCHED_CHECKS = Path(__file__).parent / "dataset" / "guard" / "watch_checks.sh"
+    """
+    A loop reading a pull request's checks through a command substitution.
+    """
+
     PERSON_ONLY = Path(__file__).parent / "dataset" / "guard" / "person_only.sh"
     """
     One workflow command line per line, each only the person's to run.
@@ -170,6 +175,10 @@ def test_a_here_document_a_program_reads_is_data() -> None:
         CommandGuard().denial(GuardDataset.HERE_DOCUMENT_AS_DATA.value.read_text())
         is None
     )
+
+
+def test_a_loop_watching_a_pull_request_s_checks_is_let_through() -> None:
+    assert CommandGuard().denial(GuardDataset.WATCHED_CHECKS.read_text()) is None
 
 
 def test_a_shell_named_in_a_here_document_s_text_reads_nothing() -> None:

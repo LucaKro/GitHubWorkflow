@@ -654,3 +654,27 @@ def test_a_resolved_thread_is_left_alone(work: WritePolicy) -> None:  # noqa: F8
     ).run()
 
     assert written.written == []
+
+
+def test_a_review_s_address_is_listed_and_addressed_by_its_number(
+    work: WritePolicy,  # noqa: F811
+) -> None:
+    address = f"{ScratchGitHub.upstream.pull_request_url(9)}#pullrequestreview-5"
+    review = Review(
+        Author("upstream-reviewer"),
+        ReviewState.CHANGES_REQUESTED,
+        "Rename it.",
+        "",
+        address,
+    )
+    upstream = UpstreamReviewsInMemory([], [review])
+    comments = ForkCommentsInMemory(ScratchGitHub.upstream)
+    own_one = own(work, opened_upstream(3))
+
+    listed = ReviewThreadListing(
+        own_one, threads(), ForkOf(ScratchGitHub.upstream), upstream
+    ).run()
+    ReviewAddressing(own_one, comments, "5", "Renamed it.", upstream).run()
+
+    assert listed.endswith(address)
+    assert comments.comments == [(3, f"Addressed upstream: {address}\n\nRenamed it.")]

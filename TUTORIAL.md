@@ -96,7 +96,8 @@ What each step checks:
   folded away; then a `Fixes #12` line for each `--finding` and a `Part of #12` line for
   each `--partly`, which a body file may not hold itself. Each such issue is labelled
   `pull request opened`. With `--on <number>` it stacks the draft on another pull
-  request, using GitHub's native stacks; with `--replaces <number>` it closes the pull
+  request, using GitHub's native stacks, or beside what is stacked there already, as a
+  GitHub stack is a single line; with `--replaces <number>` it closes the pull
   request it replaces.
 
 Afterwards, on the work branch's own pull request, a session may do these without asking:
@@ -113,7 +114,9 @@ github-workflow review resolve <comment id>      # only once the fix is pushed
 
 `describe <number>` rewrites another pull request, `stack on <below> <above>` moves
 one in a stack, `stack off <number>` points one back at the default branch, what is
-stacked on it staying on it, and `comment <number> --body-file <file>` and `review submit <number>
+stacked on it staying on it, `dispatch <workflow> --on <branch>` starts an Actions
+workflow of one of your repositories, `repository create <owner/name> <paths>` puts the
+project in the current directory on GitHub as a new private repository, and `comment <number> --body-file <file>` and `review submit <number>
 --body-file <file>` post a comment or a review, as comments without a verdict, on a
 pull request of your repository; `--comments-file <file>` adds a review's comments on
 lines of the diff, each opening a thread, and nothing is posted when one is on a line
@@ -150,7 +153,8 @@ workflow brings two things up to date without being asked:
 - The work branch is merged with the branch its pull request targets, when it is behind,
   the working tree is clean and `git merge-tree` shows no conflict. Without a pull
   request, that is the branch it was started from while GitHub still has it, else the
-  default branch.
+  default branch. A branch whose pull request is merged and that holds nothing else is
+  left as it is.
 
 It never rebases and never forces. What it cannot do is reported, for the session to
 settle with `sync`:
@@ -380,7 +384,7 @@ them on the notes branch for the Actions workflow.
 |---|---|---|
 | start, switch and discard branches; commit; undo an unpushed commit; push; rerun its pull request's failed jobs | accept, shelve, reject, edit or prioritize a finding | open a pull request upstream (`upstream`); move an issue upstream (`issue upstream`) |
 | open drafts; describe, label and answer reviews on its own pull request | describe, comment on or review another pull request | change repository settings |
-| sync and merge its branch; fast-forward a fork's default branch; take merged pull requests out of stacks (`stack prune`) | change a stack (`stack on`, `stack off`) | merge pull requests |
+| sync and merge its branch; fast-forward a fork's default branch; take merged pull requests out of stacks (`stack prune`) | change a stack (`stack on`, `stack off`); close a finding without a proof (`finding mark-fixed`); start an Actions workflow (`dispatch`); create a repository (`repository create`) | merge pull requests |
 | file, explain, prove, recheck and comment on findings; close a fixed one | post an idea; file or dismiss a tag | set `pull request: shelved` |
 | clone to read; clean up branches; save notes | set up the label workflow (`finding automate`) | unresolve a thread |
 
@@ -398,6 +402,9 @@ them on the notes branch for the Actions workflow.
 | Reads a cloud session has the repository's Actions make | `forwarded_reads.py` |
 | Tagged comments | `tags.py`; the searches in `domain_model/github/conversations.py` |
 | Cleanup and discarded branches | `cleanup.py` |
+| Implementation plans of ideas | `plans.py` |
+| Starting Actions workflows | `actions.py` |
+| New repositories | `new_repository.py` |
 | The session start report | `session_start.py`, `report.py`, `report_lines.py`, `pull_request_overview.py` |
 | Notes | `notes/` |
 | What the guard allows | `guard.py` here; the reading forms in `domain_model/git/reading.py` and `domain_model/github/reading_calls.py` |

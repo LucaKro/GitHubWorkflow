@@ -5,13 +5,15 @@
     },
     "state": "COMMENTED",
     "body": "Looks close",
-    "submitted_at": "2026-01-02T00:00:00Z"
+    "submitted_at": "2026-01-02T00:00:00Z",
+    "html_url": "https://github.com/an-upstream-owner/project/pull/9#pullrequestreview-1"
   },
   {
     "user": {
       "login": "the-reader"
     },
     "state": "PENDING",
-    "body": ""
+    "body": "",
+    "html_url": "https://github.com/an-upstream-owner/project/pull/9#pullrequestreview-2"
   }
 ]

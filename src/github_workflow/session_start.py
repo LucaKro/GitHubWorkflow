@@ -21,11 +21,11 @@ from domain_model.commands import CommandRunner
 
 import github_workflow.report as report
 from github_workflow.checkout import ProjectCheckout
-from github_workflow.command_line import PriorityLevel, RunnableCommand, WorkflowCommand
+from github_workflow.command_line import RunnableCommand
 from github_workflow.environment import WorkflowVariable
-from github_workflow.locations import NotesFile
 from github_workflow.notes.branch import NotesBranch
-from github_workflow.notes.document import NotesBlock, NotesSection
+from github_workflow.notes.document import NotesBlock
+from github_workflow.notes.loading import NotesLoading
 from github_workflow.project_tooling import ProjectTooling
 from github_workflow.push_hook import PushHook
 from github_workflow.remotes import OwnedRemotes
@@ -129,40 +129,22 @@ class SessionStart:
                 ),
                 Tone.ACTION,
             )
-        remote = remotes.chosen
-        notes = NotesBranch.from_settings(remote, self.settings)
-        exists = notes.fetch()
-        checked_out = self.checkout.working_tree.checked_out_branch()
-        branch = None if checked_out is None else checked_out.name
-        sections = {
-            NotesSection.STANDING_NOTES: (
-                notes.read(NotesFile.STANDING_NOTES) or ""
-            ).strip()
-        }
-        progress = notes.read(NotesFile.progress_file(branch)) if branch else None
-        if branch:
-            sections[NotesSection.BRANCH_PROGRESS] = (progress or "").strip()
-        source = f"{remote.repository.full_name}, branch {self.settings.notes_branch}"
-        block = NotesBlock(
-            source,
-            save,
-            WorkflowCommand.command_line(),
-            PriorityLevel.guide(),
-            branch,
-            sections,
+        loaded = NotesLoading(
+            self.checkout, NotesBranch.from_settings(remotes.chosen, self.settings)
+        ).load()
+        state = (
+            ""
+            if loaded.notes_branch_exists
+            else " (not created yet: the first save creates it)"
         )
-        self.checkout.claude_local.write_text(
-            block.updated_document(self.checkout.claude_local_text)
-        )
-        self.checkout.exclude_claude_local()
-        state = "" if exists else " (not created yet: the first save creates it)"
         progress_state = (
-            f"; progress for {branch}: {'loaded' if progress else 'none yet'}"
-            if branch
+            f"; progress for {loaded.branch}: "
+            f"{'loaded' if loaded.progress_exists else 'none yet'}"
+            if loaded.branch
             else ""
         )
         return ReportLine(
-            Speaker.WORKFLOW.says(f"notes from {source}{state}{progress_state}"),
+            Speaker.WORKFLOW.says(f"notes from {loaded.source}{state}{progress_state}"),
             Tone.NEWS,
         )
 

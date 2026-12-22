@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import sys
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
@@ -40,7 +40,7 @@ from domain_model.github.vocabulary import PullRequestState
 from domain_model.repository import GitHubAddress, Repository
 
 from github_workflow.checkout import ProjectCheckout
-from github_workflow.command_line import RunnableCommand
+from github_workflow.command_line import ArgumentName, RunnableCommand
 from github_workflow.exceptions import (
     BranchDeletedFromGitHubError,
     BranchNotPushedError,
@@ -68,6 +68,7 @@ from github_workflow.policy import WritePolicy
 from github_workflow.pull_request_description import (
     AddressedIssueNumber,
     DescriptionChange,
+    PersonCommandEnding,
     PullRequestDescription,
 )
 from github_workflow.push_hook import PushHook
@@ -561,8 +562,8 @@ class DraftOpening(WorkflowStep):
         """
         :raises UnreplaceablePullRequestError: If the pull request to replace is not
             open, is on another repository, or is the work branch's own.
-        :raises StackContinuesAboveError: If other open pull requests already sit on
-            the one to stack on; nothing is opened then.
+        :raises StackBaseNotOpenError: If the pull request to stack on is not open;
+            nothing is opened then.
         :raises DraftUnfinishedError: If closing the replaced pull request, labelling
             the issues or stacking the draft fails once it is opened.
         """
@@ -571,12 +572,10 @@ class DraftOpening(WorkflowStep):
             raise BranchNotPushedError(branch.name)
         if self.replacement is not None:
             self.check_replaceable(self.replacement.number, branch.name)
-        if self.below is not None:
-            self.placement.check_placeable(self.below)
         base = (
             self.default_base(branch.name)
             if self.below is None
-            else self.placement.host.pull_request(self.below).head.branch
+            else self.placement.open_pull_request(self.below).head.branch
         )
         body = (
             self.body
@@ -620,8 +619,10 @@ class DraftOpening(WorkflowStep):
         """
         link = self.policy.remote.repository.issue_link(number)
         opened = f"opened draft {link}: {branch} onto {base}"
+        stack = None
         if self.replacement is not None:
             replaced = self.replacement.number
+            stack = self.placement.put_in_place(replaced, number)
             self.replacement.retirement.retire(replaced, f"Replaced by #{number}.")
             opened += f"; closed #{replaced}, which it replaces: tell the person"
         labelled = self.issue_labels.add_label_to_issues(
@@ -630,10 +631,16 @@ class DraftOpening(WorkflowStep):
         if labelled:
             named = ", ".join(f"#{issue}" for issue in labelled)
             opened += f"; labelled {named} {IssueLabel.PULL_REQUEST_OPENED}"
+        if stack is None and self.below is not None:
+            stack = self.placement.place(self.below, number)
+        if stack is not None:
+            return f"{opened}, in stack {stack.number}"
         if self.below is None:
             return opened
-        stack = self.placement.place(self.below, number)
-        return f"{opened}, in stack {stack.number}"
+        return (
+            f"{opened}, beside what is stacked on #{self.below} already, so in no "
+            f"GitHub stack"
+        )
 
     def check_replaceable(self, number: int, branch: BranchName) -> None:
         """
@@ -767,6 +774,60 @@ class DescriptionRewrite(WorkflowStep):
         return f"rewrote the {' and '.join(rewritten)} of #{self.number}"
 
 
+@dataclass(frozen=True)
+class RetargetedDescriptions:
+    """
+    The descriptions of pull requests pointed at another branch, ended as one onto that
+    branch is.
+    """
+
+    pull_requests: RewritablePullRequests
+    """
+    Reads the pull requests and writes their descriptions.
+    """
+
+    ending: DescriptionEnding
+    """
+    What a description ends with, given the branch targeted.
+    """
+
+    def follow_base(self, number: int) -> str:
+        """
+        End a pull request's description as its branch and base ask for now.
+
+        :param number: The pull request, pointed at another branch.
+        :return: What a session has to look at, as its own words are left as they are.
+        """
+        pull_request = self.pull_requests.pull_request(number)
+        old = pull_request.body or ""
+        new = self.ending.append_once(
+            PersonCommandEnding.remove_command_endings(old),
+            pull_request.head.branch,
+            pull_request.base,
+            pull_request.labels,
+        )
+        if new.strip() != old.strip():
+            self.pull_requests.set_description(number, new)
+        describe = RunnableCommand.DESCRIBE.usage(
+            ArgumentName.NUMBER, values={ArgumentName.NUMBER: str(number)}
+        )
+        return (
+            f"#{number}'s description may still name the branch it was stacked on: read "
+            f"it, and correct it with `{describe}`"
+        )
+
+    def follow_moves(self, moves: Sequence[StackMove]) -> list[str]:
+        """
+        :param moves: Pull requests just pointed at another branch.
+        :return: Each move, and what a session has to look at.
+        """
+        return [
+            line
+            for move in moves
+            for line in (move.described, self.follow_base(move.number))
+        ]
+
+
 class WorkPrecondition(ABC):
     """
     What has to hold before a session opens or rewrites a pull request working on
@@ -779,6 +840,20 @@ class WorkPrecondition(ABC):
         Check that it holds.
 
         :raises Exception: Of a type naming what does not hold, when it does not.
+        """
+
+
+class DescriptionRemark(ABC):
+    """
+    Something to tell a session about a description it had written.
+    """
+
+    @abstractmethod
+    def remark_on(self, description: str, addressed: Collection[int]) -> str | None:
+        """
+        :param description: A pull request's description.
+        :param addressed: The issues the pull request addresses.
+        :return: What to tell, ``None`` for nothing.
         """
 
 
@@ -804,6 +879,11 @@ class DescribedDraftOpening(WorkflowStep):
     What has to hold before the draft is opened.
     """
 
+    remark: DescriptionRemark | None = None
+    """
+    What to tell about the description once the draft is open, ``None`` for nothing.
+    """
+
     def run(self) -> str:
         """
         :raises MissingWhyError: If the description would say nowhere why the draft
@@ -815,7 +895,10 @@ class DescribedDraftOpening(WorkflowStep):
         body = description.to_markdown(self.draft.policy.remote.repository)
         for precondition in self.preconditions:
             precondition.check_holds()
-        return replace(self.draft, body=body).run()
+        opened = replace(self.draft, body=body).run()
+        addressed = [issue.issue.number for issue in description.addressed_issues]
+        remarked = self.remark and self.remark.remark_on(body, addressed)
+        return f"{opened}; {remarked}" if remarked else opened
 
 
 class PersonCommandSuggestion(ABC):
@@ -869,6 +952,11 @@ class DescribedRewrite(WorkflowStep):
     for none.
     """
 
+    remark: DescriptionRemark | None = None
+    """
+    What to tell about the new description, ``None`` for nothing.
+    """
+
     def run(self) -> str:
         """
         :raises IssueNamedTwiceError: If the change names an issue twice.
@@ -917,7 +1005,9 @@ class DescribedRewrite(WorkflowStep):
         if unlabelled:
             named = ", ".join(f"#{issue}" for issue in unlabelled)
             done.append(f"took {IssueLabel.PULL_REQUEST_OPENED} off {named}")
-        return done
+        addressed = [issue.issue.number for issue in description.addressed_issues]
+        remarked = self.remark and self.remark.remark_on(body, addressed)
+        return [*done, remarked] if remarked else done
 
 
 @dataclass(frozen=True)
@@ -1259,17 +1349,27 @@ class BaseMerge(WorkflowStep):
     Takes merged and closed pull requests out of the stacks.
     """
 
+    descriptions: RetargetedDescriptions
+    """
+    Brings the description of each pull request moved along.
+    """
+
     def run(self) -> str:
         branch = self.policy.work_branch()
         default_branch = self.policy.default_branch
         owner = self.policy.remote.repository.owner
         moves: list[StackMove] = []
         for pull_request in self.branches.fork_branch_pull_requests(owner, branch):
-            stack = self.branches.containing_stack(pull_request.number)
             above = pull_request.base != default_branch
-            if pull_request.state is not PullRequestState.OPEN or stack is None:
+            if pull_request.state is not PullRequestState.OPEN or not above:
                 continue
-            if not above:
+            stack = self.branches.containing_stack(pull_request.number)
+            if stack is None:
+                beside = self.branches.open_fork_branch_pull_requests(
+                    owner, pull_request.base
+                )
+                if beside:
+                    raise StackedBranchMergeError(branch, pull_request.number)
                 continue
             position = stack.numbers.index(pull_request.number)
             below = stack.pull_requests[position - 1] if position else None
@@ -1279,7 +1379,7 @@ class BaseMerge(WorkflowStep):
                 raise StackedBranchMergeError(branch, pull_request.number)
         default = self.policy.remote.branch(default_branch)
         merged = WorkBranchMerge(self.policy).merge(default, default.name)
-        return "; ".join([*(move.described for move in moves), merged])
+        return "; ".join([*self.descriptions.follow_moves(moves), merged])
 
 
 @dataclass(frozen=True)
@@ -1461,7 +1561,8 @@ class PullRequestMerge(WorkflowStep):
 @dataclass(frozen=True)
 class StackPlacing(WorkflowStep):
     """
-    One pull request put on top of another in a native stack.
+    One pull request put on top of another, in a native stack while nothing else open is
+    stacked there.
     """
 
     placement: StackPlacement
@@ -1479,13 +1580,24 @@ class StackPlacing(WorkflowStep):
     The pull request to put on top.
     """
 
+    descriptions: RetargetedDescriptions
+    """
+    Brings the description of the pull request put on top along.
+    """
+
     def run(self) -> str:
         stack = self.placement.place(self.below, self.above)
+        note = self.descriptions.follow_base(self.above)
+        if stack is None or self.below not in stack.numbers:
+            return (
+                f"#{self.above} targets #{self.below}'s branch, beside what is stacked "
+                f"on it already; {note}"
+            )
         layers = " <- ".join(
             f"#{pull_request.number} ({pull_request.branch})"
             for pull_request in stack.pull_requests
         )
-        return f"stack {stack.number} on {stack.base}: {layers}"
+        return f"stack {stack.number} on {stack.base}: {layers}; {note}"
 
 
 @dataclass(frozen=True)
@@ -1510,12 +1622,17 @@ class StackRemoval(WorkflowStep):
     The pull request.
     """
 
+    descriptions: RetargetedDescriptions
+    """
+    Brings the description of the pull request along.
+    """
+
     def run(self) -> str:
         stack = self.placement.take_off(self.number, self.default_branch)
         moved = f"#{self.number} targets {self.default_branch}"
-        if stack is None:
-            return moved
-        return f"{moved}, in stack {stack.number} with what stays on it"
+        if stack is not None:
+            moved += f", in stack {stack.number} with what stays on it"
+        return f"{moved}; {self.descriptions.follow_base(self.number)}"
 
 
 @dataclass(frozen=True)
@@ -1530,11 +1647,16 @@ class StackPruning(WorkflowStep):
     Takes them out.
     """
 
+    descriptions: RetargetedDescriptions
+    """
+    Brings the description of each pull request moved along.
+    """
+
     def run(self) -> str:
         moves = self.placement.prune()
         if not moves:
-            return "no open pull request sits on a merged or closed one in a stack"
-        return "; ".join(move.described for move in moves)
+            return "no open pull request builds on a merged or closed one of a stack"
+        return "; ".join(self.descriptions.follow_moves(moves))
 
 
 @dataclass(frozen=True)
@@ -1604,6 +1726,16 @@ class RepositoryCloning(WorkflowStep):
     Where repositories are kept as ``<root>/owner/name.git``.
     """
 
+    @property
+    def addresses(self) -> tuple[str, ...]:
+        """
+        Where the repository can be cloned from, the preferred address first: GitHub
+        over SSH before HTTPS.
+        """
+        if self.hosting_root == GitHubAddress.WEB:
+            return self.repository.clone_addresses
+        return (self.repository.rooted_clone_url(self.hosting_root),)
+
     def run(self) -> str:
         """
         Unlike :meth:`WorkflowStep.run`, writes nothing when the repository was cloned
@@ -1615,12 +1747,11 @@ class RepositoryCloning(WorkflowStep):
                 f"{self.repository} is already cloned into {destination}; fetch there "
                 f"for what changed since"
             )
-        GitCommandRunner.clone(
-            self.repository.rooted_clone_url(self.hosting_root), destination
-        )
+        address = GitCommandRunner(Path.cwd()).first_reachable(self.addresses)
+        GitCommandRunner.clone(address, destination)
         checkout = ProjectCheckout(GitCommandRunner(destination))
         refused = PushHook(checkout, Path(sys.executable)).install()
-        cloned = [f"cloned {self.repository} into {destination}"]
+        cloned = [f"cloned {self.repository} into {destination} from {address}"]
         if not self.settings.owns(self.repository):
             cloned.append(
                 f"it is {self.repository.owner}'s, so it is only read: nothing is "

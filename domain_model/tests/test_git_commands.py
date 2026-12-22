@@ -141,3 +141,13 @@ def test_cloning_into_a_non_empty_directory_is_refused(
 
     with pytest.raises(GitCommandFailed):
         GitCommandRunner.clone(url, occupied)
+
+
+def test_the_first_address_git_can_read_is_chosen(
+    checkout: GitCommandRunner, tmp_path: Path  # noqa: F811
+) -> None:
+    reachable = str(checkout.working_directory)
+    gone, last = str(tmp_path / "gone"), str(tmp_path / "last")
+
+    assert checkout.first_reachable([gone, reachable, last]) == reachable
+    assert checkout.first_reachable([gone, last]) == last

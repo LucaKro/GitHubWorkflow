@@ -20,11 +20,14 @@ from domain_model.github.exceptions import GitHubRequestFailed, NotAnIssueError
 from domain_model.github.issue_models import Issue, IssueComment, LabelEvent
 from domain_model.github.labels import GitHubLabel
 from domain_model.github.replayed_api import RecordedAnswer, ReplayedApi
-from domain_model.github.repository_client import GitHubRepository
+from domain_model.github.repository_client import (
+    GitHubRepository,
+    PullRequestListState,
+)
 from domain_model.github.review_comments import ReviewLineComment
 from domain_model.github.routes import RepositoryRoute
 from domain_model.locations import IssueTemplateLocation
-from domain_model.github.rest_models import WorkflowRun
+from domain_model.github.rest_models import Workflow, WorkflowRun
 from domain_model.github.vocabulary import (
     ClosingKeyword,
     IssueEventType,
@@ -174,6 +177,56 @@ def test_a_branch_s_runs_are_read_newest_first():
         )
         for entry in recorded[RestJSONKey.WORKFLOW_RUNS]
     ]
+
+
+def numbering(discussions: bool) -> dict[tuple[str, str], RecordedAnswer]:
+    """:param discussions: Whether the repository has Discussions turned on.
+    :return: The answers of one whose newest issue is #5 and that lacks #3 and #117."""
+    newest = ROUTE.issues(
+        **{
+            QueryParameter.STATE: PullRequestListState.ALL.query,
+            QueryParameter.PAGE_SIZE: "1",
+        }
+    )
+    root = json.loads(DatasetLocation.REPOSITORY.read_text())
+    root[RestJSONKey.HAS_DISCUSSIONS] = discussions
+    return {
+        ("GET", f"/{ROUTE.issue(5)}"): answer(HTTPStatus.OK, {}),
+        ("GET", f"/{ROUTE.root}"): answer(HTTPStatus.OK, root),
+        ("GET", f"/{newest}"): RecordedAnswer(
+            HTTPStatus.OK, json.dumps([{RestJSONKey.NUMBER: 5}])
+        ),
+    }
+
+
+@pytest.mark.parametrize(("discussions", "missing"), [(False, [3, 117]), (True, [117])])
+def test_a_number_that_may_be_a_discussion_s_is_not_missing(
+    discussions: bool, missing: list[int]
+):
+    with ReplayedApi(numbering(discussions)) as api:
+        assert client(api).missing_numbers([5, 3, 117]) == missing
+
+
+def test_a_workflow_is_dispatched_by_its_file_on_the_branch_given():
+    workflow = Workflow("Docs", ".github/workflows/docs.yml", WorkflowState.ACTIVE)
+    path = f"/{ROUTE.workflow_dispatches(workflow.file_name)}"
+
+    with ReplayedApi({("POST", path): answer(HTTPStatus.NO_CONTENT, {})}) as api:
+        client(api).dispatch_workflow(workflow, "docs")
+
+    assert api.sent[0].payload == {RestJSONKey.REFERENCE: "docs"}
+
+
+def test_a_new_repository_is_created_private():
+    path = f"/{ROUTE.own_repositories}"
+
+    with ReplayedApi({("POST", path): answer(HTTPStatus.CREATED, {})}) as api:
+        client(api).create_private()
+
+    assert api.sent[0].payload == {
+        RestJSONKey.NAME: REPOSITORY.name,
+        RestJSONKey.PRIVATE: True,
+    }
 
 
 def test_a_run_s_failed_jobs_are_run_again():

@@ -221,6 +221,11 @@ class Review(JSONModel):
     When the review was submitted, as an ISO 8601 timestamp.
     """
 
+    url: str = ""
+    """
+    The review's address on the pull request's page, empty when it is not known.
+    """
+
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> Review:
         """
@@ -235,6 +240,7 @@ class Review(JSONModel):
             state=ReviewState.from_name(data[RestJSONKey.STATE]),
             body=data[RestJSONKey.BODY] or "",
             submitted_at=data[RestJSONKey.SUBMITTED_AT] or "",
+            url=data[RestJSONKey.HTML_URL],
         )
 
 

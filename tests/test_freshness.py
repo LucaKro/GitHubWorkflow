@@ -5,12 +5,13 @@ brought up to date without anyone asking, and what could not be.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from http import HTTPStatus
 
 from domain_model.git.revisions import BranchName
 from domain_model.github.replayed_api import RecordedAnswer, ReplayedApi
 from domain_model.github.routes import RepositoryRoute
+from domain_model.github.vocabulary import PullRequestState
 from domain_model.repository import Repository
 
 import github_workflow
@@ -165,6 +166,43 @@ def test_a_branch_started_from_one_gone_from_github_is_merged_with_the_default(
     build_freshening(work).lines()
 
     assert RepositoriesByOwner.is_ancestor(git, changed, "HEAD")
+
+
+def build_merged_freshening(work: WritePolicy) -> BranchFreshening:
+    """
+    :param work: The rules of the session's clone, whose work branch's pull request is
+        merged.
+    :return: Brings its branches up to date, the repository being no fork.
+    """
+    closed = pull_request(1, "feature", state=PullRequestState.CLOSED)
+    merged = replace(closed, merged=True)
+    return BranchFreshening(work, ForkInMemory([merged], forked_from=None))
+
+
+def test_a_merged_branch_holding_no_work_is_left_as_it_is(
+    work: WritePolicy, repositories: RepositoriesByOwner
+) -> None:
+    git, default = work.checkout.git, RepositoriesByOwner.default_branch
+    git.run("push", "--quiet", "origin", f"HEAD:{default}")
+    change_on_github(work, repositories, default, "b.txt")
+    before = git.run("rev-parse", "HEAD")
+
+    [line] = build_merged_freshening(work).lines()
+
+    assert git.run("rev-parse", "HEAD") == before
+    assert line.tone is Tone.NEWS
+
+
+def test_a_merged_branch_with_new_work_is_merged_with_the_default(
+    work: WritePolicy, repositories: RepositoriesByOwner
+) -> None:
+    changed = change_on_github(
+        work, repositories, RepositoriesByOwner.default_branch, "b.txt"
+    )
+
+    build_merged_freshening(work).lines()
+
+    assert RepositoriesByOwner.is_ancestor(work.checkout.git, changed, "HEAD")
 
 
 def test_an_up_to_date_work_branch_says_nothing(work: WritePolicy) -> None:

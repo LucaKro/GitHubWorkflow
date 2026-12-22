@@ -29,6 +29,7 @@ from github_workflow.freshness import BranchFreshening
 from github_workflow.label_events import PickedLabelCompletion
 from github_workflow.locations import PluginDataDirectory
 from github_workflow.notes.branch import NotesBranch
+from github_workflow.notes.loading import NotesLoading
 from github_workflow.own_pull_request import WorkBranchPullRequest
 from github_workflow.policy import WritePolicy
 from github_workflow.proofs import BranchProofRunner
@@ -41,6 +42,7 @@ from github_workflow.tags import (
     SavedTagSource,
     TagSource,
 )
+from github_workflow.upstream import UpstreamSuggestion
 from github_workflow.upstream_reviews import (
     DirectUpstreamReviews,
     ForwardedUpstreamReviews,
@@ -50,6 +52,7 @@ from github_workflow.work import (
     CheckoutOtherForkBases,
     OpenPullRequestBranch,
     PullRequestOpenedLabelling,
+    RetargetedDescriptions,
 )
 from github_workflow.workflow_step import WorkflowStep
 
@@ -127,6 +130,28 @@ class WorkflowSession(RepositoryDetails):
     def freshening(self) -> BranchFreshening:
         """:return: Brings the fork's default branch and the work branch up to date."""
         return BranchFreshening(self.policy, self.github)
+
+    @property
+    def description_ending(self) -> UpstreamSuggestion:
+        """:return: What the description of one of the repository's pull requests ends
+        with."""
+        return UpstreamSuggestion(
+            self.github,
+            self.remote.repository,
+            self.default_branch(),
+            self.other_fork_bases,
+        )
+
+    @property
+    def retargeted_descriptions(self) -> RetargetedDescriptions:
+        """:return: Brings the description of a pull request pointed at another branch
+        along."""
+        return RetargetedDescriptions(self.github, self.description_ending)
+
+    @property
+    def notes_loading(self) -> NotesLoading:
+        """:return: Loads the notes and the checked-out branch's progress."""
+        return NotesLoading(self.checkout, self.notes)
 
     @property
     def session_log(self) -> DiscussionSessionLog:

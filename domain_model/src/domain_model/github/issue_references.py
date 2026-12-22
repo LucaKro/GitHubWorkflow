@@ -83,6 +83,24 @@ class IssueReferences:
             re.MULTILINE | re.DOTALL,
         )
 
+    def numbers(self) -> list[int]:
+        """
+        :return: The numbers named, each once, in order.
+        """
+        parts = self.pattern.finditer(self.text)
+        found = (part.group(MarkdownPart.NUMBER) for part in parts)
+        return list(dict.fromkeys(int(number[1:]) for number in found if number))
+
+    def numbers_naming(self, repository: Repository) -> set[int]:
+        """
+        :param repository: The repository the text is on.
+        :return: Every number it names there, bare, as ``owner/name#12`` or by the page's
+            address.
+        """
+        name, pages = re.escape(repository.full_name), re.escape(repository.url)
+        written_out = re.compile(rf"(?:{name}#|{pages}/(?:issues|pull)/)(\d+)\b")
+        return {*self.numbers(), *map(int, written_out.findall(self.text))}
+
     def qualify(self, repository: Repository) -> str:
         """
         :param repository: The repository the text was written on.

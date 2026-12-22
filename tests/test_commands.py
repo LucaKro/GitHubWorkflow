@@ -76,9 +76,10 @@ from github_workflow.findings import (
     ProvenFindingFiling,
     WorkableFinding,
 )
+from github_workflow.labels import IdeaLabel
 from github_workflow.locations import NotesFile, PluginDirectory, ProjectFile
 from github_workflow.notes.branch import NotesBranch
-from github_workflow.notes.document import NotesBlock, NotesSection
+from github_workflow.notes.document import BlockRecord, NotesBlock, NotesSection
 from github_workflow.plugin import ToolRepository
 from github_workflow.proofs import BranchProofRunner, FindingTest
 from github_workflow.pull_request_description import PullRequestDescription
@@ -95,6 +96,7 @@ from github_workflow.upstream import (
 from github_workflow.work import CheckoutOtherForkBases, DescribedDraftOpening
 from github_workflow.why_it_matters import WhyItMattersSection
 
+from .test_notes_saving import edit
 from .repositories_by_owner import RepositoriesByOwner
 from .test_proofs import ProofDataset
 
@@ -181,7 +183,7 @@ def github(
         api.answers[("GET", f"/{route.listing(route.workflows)}")] = RecordedAnswer(
             HTTPStatus.OK, json.dumps({RestJSONKey.WORKFLOWS: []})
         )
-        for stage in FindingStage:
+        for stage in (*FindingStage, IdeaLabel.PLAN):
             findings = route.listing(
                 route.issues(),
                 {QueryParameter.LABELS: stage, QueryParameter.STATE: IssueState.OPEN},
@@ -1854,3 +1856,34 @@ def test_listing_completes_a_stage_picked_on_github(
     )
 
     assert ("DELETE", removed) in non_reads(github)
+
+
+# %% the notes block following the branch
+
+
+def test_a_new_branch_s_progress_is_what_the_block_holds(
+    repositories: RepositoriesByOwner,
+    owned_url: str,
+    settings: WorkflowSettings,
+    github: ReplayedApi,
+) -> None:
+    checkout = repositories.clone(owned_url, "session")
+    checkout.git.run("switch", "--quiet", "--create", "first")
+    start_session(checkout)
+    edit(checkout, NotesSection.BRANCH_PROGRESS, "work on the first")
+
+    run(
+        github_workflow.__name__,
+        checkout,
+        WorkflowCommand.BRANCH,
+        BranchSubcommand.START,
+        "second",
+    )
+
+    document = checkout.claude_local.read_text()
+    first = NotesFile.progress_file(BranchName("first"))
+    assert BlockRecord.BRANCH.read(document) == "second"
+    assert NotesBlock.read_sections(document)[NotesSection.BRANCH_PROGRESS] == ""
+    assert saved_notes(repositories, owned_url, settings).read(first) == (
+        "work on the first\n"
+    )

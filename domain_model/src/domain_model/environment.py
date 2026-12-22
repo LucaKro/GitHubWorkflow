@@ -146,6 +146,11 @@ class GitVariable(EnvironmentVariable):
     instead.
     """
 
+    SSH_COMMAND = "GIT_SSH_COMMAND"
+    """
+    The command git connects over SSH with, in place of its configuration's.
+    """
+
     @staticmethod
     def steers_git(variable: str) -> bool:
         """

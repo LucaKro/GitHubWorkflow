@@ -133,6 +133,16 @@ class WorkflowCommand(StrEnum):
     Add labels of the repository's to the work branch's pull request, or remove them.
     """
 
+    DISPATCH = "dispatch"
+    """
+    Start an Actions workflow of one of the owner's repositories on a branch.
+    """
+
+    REPOSITORY = "repository"
+    """
+    Create a new repository of the owner's.
+    """
+
     CHECKS = "checks"
     """
     Run the failed checks of the work branch's pull request again.
@@ -253,6 +263,12 @@ class FindingSubcommand(StrEnum):
     Prove an open finding with a test failing on the default branch.
     """
 
+    MARK_FIXED = "mark-fixed"
+    """
+    Close an open finding as fixed by a merged pull request, without a proof, on the
+    person's word.
+    """
+
     MARK_UNPROVEN = "mark-unproven"
     """
     Mark an open finding unproven, with the reason no failing test could be written.
@@ -337,6 +353,22 @@ class IdeaSubcommand(StrEnum):
     COMMENT = "comment"
     """
     Queue a comment to be posted on one of the repository's discussions.
+    """
+
+    PLAN = "plan"
+    """
+    File the plan for building an idea as an issue, linked with its discussion.
+    """
+
+
+class RepositorySubcommand(StrEnum):
+    """
+    What ``repository`` does.
+    """
+
+    CREATE = "create"
+    """
+    Put the project in the current directory on GitHub as a new, private repository.
     """
 
 
@@ -448,6 +480,11 @@ class ArgumentName(StrEnum):
     A repository, as ``owner/name``.
     """
 
+    WORKFLOW = "workflow"
+    """
+    An Actions workflow, by its name or its file's.
+    """
+
     TAG = "tag"
     """
     The page of a comment the person tagged by mentioning themselves.
@@ -492,6 +529,11 @@ class CommandOption(StrEnum):
     FINDING = "--finding"
     """
     A finding a pull request fixes.
+    """
+
+    PLAN = "--plan"
+    """
+    An idea's implementation plan a pull request carries out.
     """
 
     PARTLY = "--partly"
@@ -925,12 +967,19 @@ class CommandArgument:
         return cls(CommandOption.WHY_FILE, "file", description, Path, required)
 
     @classmethod
-    def addressed_findings(cls) -> tuple[CommandArgument, CommandArgument]:
+    def addressed_issues(cls) -> tuple[CommandArgument, ...]:
         """
-        The findings a pull request fixes, and those it fixes in part, each rechecked
-        before the pull request is written.
+        The plan a pull request carries out, the findings it fixes, and those it fixes
+        in part, each finding rechecked before the pull request is written.
         """
         return (
+            cls(
+                CommandOption.PLAN,
+                "number",
+                "an idea's implementation plan it carries out; repeatable",
+                int,
+                count=ArgumentCount.REPEATED,
+            ),
             cls(
                 CommandOption.FINDING,
                 "number",
@@ -1218,7 +1267,7 @@ class RunnableCommand(CommandSpecification, Enum):
                 "why the pull request matters, ahead of its findings' own whys",
                 required=False,
             ),
-            *CommandArgument.addressed_findings(),
+            *CommandArgument.addressed_issues(),
             CommandArgument.interpreter(),
         ),
     )
@@ -1522,6 +1571,25 @@ class RunnableCommand(CommandSpecification, Enum):
     ``finding close``.
     """
 
+    FINDING_MARK_FIXED = (
+        (WorkflowCommand.FINDING, FindingSubcommand.MARK_FIXED),
+        "close an open finding as fixed by a merged pull request, without a proof",
+        SessionRunsOnPersonsWord(),
+        (
+            CommandArgument.number(),
+            CommandArgument(
+                CommandOption.FIXED_BY,
+                "pull request",
+                "the merged pull request",
+                int,
+                required=True,
+            ),
+        ),
+    )
+    """
+    ``finding mark-fixed``.
+    """
+
     FINDING_AUTOMATE = (
         (WorkflowCommand.FINDING, FindingSubcommand.AUTOMATE),
         "write the Actions workflow completing finding labels picked on GitHub",
@@ -1558,6 +1626,75 @@ class RunnableCommand(CommandSpecification, Enum):
     )
     """
     ``idea comment``.
+    """
+
+    IDEA_PLAN = (
+        (WorkflowCommand.IDEA, IdeaSubcommand.PLAN),
+        "file the plan for building an idea as an issue, linked with its discussion",
+        SessionRuns(),
+        (
+            CommandArgument.number("the idea's discussion"),
+            CommandArgument(CommandOption.TITLE, "title", required=True),
+            CommandArgument.body_file("how the idea is to be built"),
+            CommandArgument.why_file("why building it matters"),
+        ),
+    )
+    """
+    ``idea plan``.
+    """
+
+    DISPATCH = (
+        (WorkflowCommand.DISPATCH,),
+        "start an Actions workflow of one of the owner's repositories",
+        SessionRunsOnPersonsWord(),
+        (
+            CommandArgument(
+                ArgumentName.WORKFLOW, "workflow", "its name, or its file's"
+            ),
+            CommandArgument(
+                CommandOption.ON,
+                "branch",
+                "the branch to run it on; the default branch when left out",
+                BranchName,
+            ),
+            CommandArgument(
+                CommandOption.REPOSITORY,
+                "owner/name",
+                "another of the owner's repositories; the checkout's when left out",
+            ),
+        ),
+    )
+    """
+    ``dispatch``.
+    """
+
+    REPOSITORY_CREATE = (
+        (WorkflowCommand.REPOSITORY, RepositorySubcommand.CREATE),
+        "put the project in the current directory on GitHub, as a new private "
+        "repository of the owner's",
+        SessionRunsOnPersonsWord(),
+        (
+            CommandArgument(
+                ArgumentName.REPOSITORY, "owner/name", "the repository, as owner/name"
+            ),
+            CommandArgument(
+                ArgumentName.PATHS,
+                "paths",
+                "the files of the first commit",
+                Path,
+                count=ArgumentCount.SEVERAL,
+            ),
+            CommandArgument(
+                CommandOption.MESSAGE,
+                "message",
+                "the first commit's message (default: %(default)s)",
+                short_name="-m",
+                default="Start the project",
+            ),
+        ),
+    )
+    """
+    ``repository create``.
     """
 
     CLEANUP = (
@@ -1599,7 +1736,7 @@ class RunnableCommand(CommandSpecification, Enum):
             CommandArgument.why_file(
                 "why it matters, ahead of its findings' own whys", required=False
             ),
-            *CommandArgument.addressed_findings(),
+            *CommandArgument.addressed_issues(),
             CommandArgument(
                 CommandOption.DROP,
                 "number",
