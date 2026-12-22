@@ -742,6 +742,11 @@ class ResetOption(GitOption):
     Keep uncommitted changes, failing when one would be lost.
     """
 
+    SOFT = "--soft", True
+    """
+    Leave the index and the working files as they are.
+    """
+
 
 class DiffOption(GitOption):
     """

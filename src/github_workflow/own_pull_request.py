@@ -14,10 +14,12 @@ from domain_model.github.repository_client import (
     ForkDetails,
     IssueTracker,
     PullRequestsFromForks,
+    RerunnableWorkflows,
 )
 from domain_model.github.rest_models import RestPullRequest
 from domain_model.github.review_models import ReviewThread
 from domain_model.github.review_writers import ReviewThreadWriter
+from domain_model.github.vocabulary import WorkflowRunStatus
 from domain_model.repository import Repository
 
 from github_workflow.exceptions import (
@@ -123,6 +125,46 @@ class PullRequestLabelling(WorkflowStep):
         changes = [f"added {', '.join(self.added)}"] if self.added else []
         changes += [f"removed {', '.join(carried)}"] if carried else []
         return f"labels of #{found.number}: {'; '.join(changes) or 'unchanged'}"
+
+
+# %% checks
+
+
+@dataclass(frozen=True)
+class FailedJobsRerun(WorkflowStep):
+    """
+    The failed jobs of every completed Actions run on the latest commit of the work
+    branch's pull request run again.
+    """
+
+    pull_request: WorkBranchPullRequest
+    """
+    The work branch's pull request.
+    """
+
+    workflows: RerunnableWorkflows
+    """
+    The repository's Actions.
+    """
+
+    def run(self) -> str:
+        found = self.pull_request.find()
+        head = found.head
+        runs = [
+            run
+            for run in self.workflows.branch_runs(head.branch)
+            if run.commit == head.commit
+        ]
+        failed = [run for run in runs if run.has_failed_jobs]
+        for run in failed:
+            self.workflows.rerun_failed_jobs(run)
+        on_commit = f"#{found.number} at {head.commit.abbreviated}"
+        running = [run for run in runs if run.status is not WorkflowRunStatus.COMPLETED]
+        unfinished = f"; {len(running)} still running" if running else ""
+        if not failed:
+            return f"no Actions run failed on {on_commit}{unfinished}"
+        pages = ", ".join(run.url for run in failed)
+        return f"running the failed jobs on {on_commit} again: {pages}{unfinished}"
 
 
 # %% review threads

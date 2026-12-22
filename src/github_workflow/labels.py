@@ -85,8 +85,8 @@ class UpstreamLabel(DescribedLabel):
 
     TEMPLATE_REQUIRED = (
         "upstream: issue template",
-        "The upstream repository files issues through templates: rewrite this one to "
-        "follow them before moving it there",
+        "The upstream has issue templates: rewrite this issue to follow one before "
+        "moving it there",
         "fbca04",
     )
     """

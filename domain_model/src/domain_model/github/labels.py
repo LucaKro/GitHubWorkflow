@@ -7,6 +7,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from domain_model.class_property import classproperty
 from domain_model.github.exceptions import ContradictoryLabelWriteError
 
 # %% labels
@@ -24,8 +25,16 @@ class GitHubLabel(str):
 
     description: str
     """
-    What the label means, which it is created with.
+    What the label means, which it is created with; at most
+    :attr:`longest_description` characters.
     """
+
+    @classproperty
+    def longest_description(cls) -> int:
+        """
+        How many characters of description GitHub accepts.
+        """
+        return 100
 
     color: str | None = None
     """

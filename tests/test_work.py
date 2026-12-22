@@ -43,6 +43,9 @@ from github_workflow.checkout import ProjectCheckout
 from github_workflow.command_line import RunnableCommand, WorkflowCommand
 from github_workflow.environment import WorkflowVariable
 from github_workflow.exceptions import (
+    MergeCommitUndoError,
+    PublishedCommitUndoError,
+    UnfollowableCloneError,
     ForeignPullRequestError,
     AssistantCreditError,
     BranchDeletedFromGitHubError,
@@ -82,6 +85,8 @@ from github_workflow.remotes import OwnedRemotes
 from github_workflow.session import WorkflowSession
 from github_workflow.settings import WorkflowSettings
 from github_workflow.work import (
+    CloneSync,
+    CommitUndoing,
     PullRequestComment,
     PullRequestReview,
     BaseMerge,
@@ -314,6 +319,43 @@ def test_a_commit_acknowledges_the_assistant_s_help(work: WritePolicy) -> None:
     CommitWork(work, "Add b", [write(work.checkout, "b.txt")]).run()
 
     assert last_message(work.checkout.git) == f"Add b\n\n{Attribution.ACKNOWLEDGEMENT}"
+
+
+def test_an_undone_commit_leaves_what_it_changed_staged(work: WritePolicy) -> None:
+    git = work.checkout.git
+    before = git.run("rev-parse", "HEAD")
+    CommitWork(work, "Add b", [write(work.checkout, "b.txt")]).run()
+
+    CommitUndoing(work).run()
+
+    assert git.run("rev-parse", "HEAD") == before
+    assert git.run("status", "--porcelain") == "A  b.txt"
+
+
+def test_a_pushed_commit_is_not_undone(work: WritePolicy) -> None:
+    git = work.checkout.git
+    CommitWork(work, "Add b", [write(work.checkout, "b.txt")]).run()
+    PushWork(work).run()
+    before = git.run("rev-parse", "HEAD")
+
+    with pytest.raises(PublishedCommitUndoError):
+        CommitUndoing(work).run()
+
+    assert git.run("rev-parse", "HEAD") == before
+
+
+def test_a_merge_is_not_undone(
+    work: WritePolicy, repositories: RepositoriesByOwner, owned_url: str
+) -> None:
+    advance_default_branch(repositories, owned_url)
+    base_merge(work).run()
+    git = work.checkout.git
+    before = git.run("rev-parse", "HEAD")
+
+    with pytest.raises(MergeCommitUndoError):
+        CommitUndoing(work).run()
+
+    assert git.run("rev-parse", "HEAD") == before
 
 
 def test_a_commit_already_acknowledging_it_is_left_as_it_is(work: WritePolicy) -> None:
@@ -1265,6 +1307,58 @@ def test_a_branch_that_has_the_default_branch_s_commits_is_left_alone(
     base_merge(work).run()
 
     assert git.run("rev-parse", "HEAD") == before
+
+
+# %% bringing a clone of another repository up to date
+
+
+def test_a_clone_behind_its_remote_is_fast_forwarded(
+    repositories: RepositoriesByOwner, foreign_url: str
+) -> None:
+    clone = repositories.clone(foreign_url, "dependency")
+    other = advance_default_branch(repositories, foreign_url)
+
+    CloneSync(clone.root).run()
+
+    assert clone.git.run("rev-parse", "HEAD") == other.run("rev-parse", "HEAD")
+
+
+def test_a_clone_with_commits_its_remote_lacks_is_left_alone(
+    repositories: RepositoriesByOwner, foreign_url: str
+) -> None:
+    clone = repositories.clone(foreign_url, "dependency")
+    advance_default_branch(repositories, foreign_url)
+    clone.working_tree.commit("Own work", [write(clone, "own.txt")])
+    before = clone.git.run("rev-parse", "HEAD")
+
+    with pytest.raises(UnfollowableCloneError):
+        CloneSync(clone.root).run()
+
+    assert clone.git.run("rev-parse", "HEAD") == before
+
+
+def test_a_clone_holding_changes_is_left_alone(
+    repositories: RepositoriesByOwner, foreign_url: str
+) -> None:
+    clone = repositories.clone(foreign_url, "dependency")
+    advance_default_branch(repositories, foreign_url)
+    before = clone.git.run("rev-parse", "HEAD")
+    clone.git.run("add", str(write(clone, "own.txt")))
+
+    with pytest.raises(UnfollowableCloneError):
+        CloneSync(clone.root).run()
+
+    assert clone.git.run("rev-parse", "HEAD") == before
+
+
+def test_a_clone_whose_branch_tracks_nothing_is_left_alone(
+    repositories: RepositoriesByOwner, foreign_url: str
+) -> None:
+    clone = repositories.clone(foreign_url, "dependency")
+    clone.git.run("switch", "--quiet", "--no-track", "--create", "untracked")
+
+    with pytest.raises(UnfollowableCloneError):
+        CloneSync(clone.root).run()
 
 
 # %% building on another pull request

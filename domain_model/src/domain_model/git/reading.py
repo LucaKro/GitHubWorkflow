@@ -261,6 +261,7 @@ class AlwaysReadingForms(ReadingForms):
                 GitSubcommand.LS_FILES,
                 GitSubcommand.LS_TREE,
                 GitSubcommand.LS_REMOTE,
+                GitSubcommand.COUNT_OBJECTS,
                 GitSubcommand.CAT_FILE,
                 GitSubcommand.MERGE_BASE,
                 GitSubcommand.MERGE_TREE,

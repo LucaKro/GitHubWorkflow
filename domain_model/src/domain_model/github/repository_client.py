@@ -311,6 +311,22 @@ class RepositoryWorkflows(ABC):
 
 
 @dataclass(frozen=True)
+class RerunnableWorkflows(RepositoryWorkflows, ABC):
+    """
+    A repository's GitHub Actions workflows, whose failed jobs can be run again.
+    """
+
+    @abstractmethod
+    def rerun_failed_jobs(self, run: WorkflowRun) -> None:
+        """
+        Run a completed run's failed jobs again, and the jobs depending on them.
+
+        :param run: The run.
+        :raises GitHubRequestFailed: If GitHub refuses, as for a run too old.
+        """
+
+
+@dataclass(frozen=True)
 class ForkSync(ABC):
     """
     Bringing a fork's branch up to its upstream's.
@@ -816,6 +832,7 @@ class GitHubRepository(
     CommitChecks,
     StackHost,
     IssueLabelTracker,
+    RerunnableWorkflows,
     RepositoryFeatures,
     PullRequestOpener,
     ForkSync,
@@ -1048,6 +1065,9 @@ class GitHubRepository(
         return [
             WorkflowRun.from_json(entry) for entry in listed[RestJSONKey.WORKFLOW_RUNS]
         ]
+
+    def rerun_failed_jobs(self, run: WorkflowRun) -> None:
+        self.api.request("POST", self.route.failed_jobs_rerun(run.identifier))
 
     def sync_with_upstream(self, branch: BranchName) -> None:
         self.api.request(

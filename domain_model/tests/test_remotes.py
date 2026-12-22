@@ -75,6 +75,20 @@ def cloned(checkout: GitCommandRunner, tmp_path: Path) -> Remote:  # noqa: F811
     return origin
 
 
+def test_a_branch_tracks_the_remote_s_branch_its_settings_name(cloned: Remote) -> None:
+    trunk = LocalBranch(cloned.git, BranchName("trunk"))
+
+    assert RemoteBranch.from_tracking_settings(trunk) == cloned.branch(trunk.name)
+
+
+def test_a_branch_without_tracking_settings_tracks_nothing(cloned: Remote) -> None:
+    cloned.git.run("branch", "--no-track", "own")
+
+    own = LocalBranch(cloned.git, BranchName("own"))
+
+    assert RemoteBranch.from_tracking_settings(own) is None
+
+
 def test_a_remote_s_default_branch_is_the_one_its_head_names(cloned: Remote) -> None:
     assert cloned.default_branch() == cloned.branch(BranchName("trunk"))
 

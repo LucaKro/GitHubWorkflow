@@ -87,6 +87,8 @@ What each step checks:
   you, and nothing else: what was staged beforehand stays staged. It refuses on the default branch, on a detached `HEAD`, during a merge, and when
   the author, committer or a `Co-authored-by:` trailer names an assistant. It adds the
   line "Made with AI assistance" itself.
+- **`uncommit`** undoes the last commit and leaves what it changed staged. It refuses
+  once the commit is pushed or on another branch, and on a merge.
 - **`push`** pushes the work branch to your remote and sets its upstream. Never forced.
 - **`draft`** opens a draft pull request from the pushed branch onto the default branch.
   The workflow writes its description: why it matters first, the `--why-file`'s and
@@ -103,6 +105,7 @@ Afterwards, on the work branch's own pull request, a session may do these withou
 github-workflow describe --title "..." --body-file /tmp/description.md
 github-workflow describe --why-file /tmp/why.md --finding 12 --drop 9   # the rest kept
 github-workflow label --add bug --remove wip
+github-workflow checks rerun                     # the failed Actions jobs again
 github-workflow review list
 github-workflow review reply <comment id> --body-file /tmp/reply.md
 github-workflow review resolve <comment id>      # only once the fix is pushed
@@ -158,6 +161,7 @@ settle with `sync`:
 | `sync --base` | Merges GitHub's default branch into the work branch, first moving its pull request off a merged or closed one below it in a stack |
 | `sync --github` | Merges GitHub's copy of the work branch into it, when each has commits the other lacks |
 | `sync --on <number>` | Merges another open pull request's branch, to build on it |
+| `sync --clone <directory>` | Fast-forwards a clone of another repository, holding no changes, to its remote's branch |
 | `sync --upstream` | Fast-forwards a fork's default branch to its upstream's |
 | `sync --continue <files>` | Commits a conflicting merge once the files are resolved |
 | `sync --abort` | Undoes a conflicting merge |
@@ -374,7 +378,7 @@ them on the notes branch for the Actions workflow.
 
 | A session, on its own | A session, when you say so | Only you |
 |---|---|---|
-| start, switch and discard branches; commit; push | accept, shelve, reject, edit or prioritize a finding | open a pull request upstream (`upstream`); move an issue upstream (`issue upstream`) |
+| start, switch and discard branches; commit; undo an unpushed commit; push; rerun its pull request's failed jobs | accept, shelve, reject, edit or prioritize a finding | open a pull request upstream (`upstream`); move an issue upstream (`issue upstream`) |
 | open drafts; describe, label and answer reviews on its own pull request | describe, comment on or review another pull request | change repository settings |
 | sync and merge its branch; fast-forward a fork's default branch; take merged pull requests out of stacks (`stack prune`) | change a stack (`stack on`, `stack off`) | merge pull requests |
 | file, explain, prove, recheck and comment on findings; close a fixed one | post an idea; file or dismiss a tag | set `pull request: shelved` |

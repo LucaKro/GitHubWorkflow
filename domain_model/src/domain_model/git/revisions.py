@@ -266,6 +266,14 @@ class Commit(Revision):
     def revision_name(self) -> str:
         return self.hash
 
+    def parents(self) -> list[Commit]:
+        """
+        :return: The commits it was made on: one, several for a merge, none for a
+            repository's first.
+        """
+        listed = self.git.run(GitSubcommand.REV_PARSE, f"{self.revision_name}^@")
+        return [Commit(self.git, CommitHash(parent)) for parent in listed.split()]
+
     def write_child(self, files: TextFiles, message: str) -> Commit:
         """
         Write a new commit on this one into the repository, holding this commit's files

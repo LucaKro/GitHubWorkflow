@@ -35,6 +35,7 @@ from domain_model.github.reading_calls import (
         ["remote", "-v"],
         ["config", "user.name"],
         ["stash", "list"],
+        ["count-objects", "-vH"],
         ["reflog"],
         ["reflog", "-12", "feature"],
         ["reflog", "show", "-n", "5", "main"],

@@ -322,6 +322,8 @@ them:
   changes and `git merge-tree` shows the merge is clean. Never rebased or forced. What
   cannot be done this way - a conflict, uncommitted changes, a fork's own commits - is
   reported instead, for the session to settle with `sync`
+- run the failed Actions jobs on the latest commit of the work branch's own pull
+  request again (`checks rerun`)
 - save notes and progress
 - mark its own throwaway branch, the checked-out one, as discarded, closing its open
   pull requests; naming another branch is mine to decide
@@ -455,6 +457,11 @@ Everything else written to GitHub needs me to ask for it.
   closed one, which `sync --base` first moves off it as `stack prune` does; a branch
   higher in a stack takes in the one below with `sync --on`, or is left to GitHub's
   *Rebase stack*.
+- The work branch's last commit is undone with `uncommit` while neither GitHub nor
+  another branch has it, what it changed left staged; a merge is not undone.
+- A clone of another repository, such as a dependency's, is brought up to date with
+  `sync --clone <directory>`: a fast-forward to the branch it tracks, refused when it
+  holds changes or commits of its own.
 - A work branch that GitHub's copy has moved away from, each with commits the other
   lacks - someone else pushed to it - takes in GitHub's copy with `sync --github`, a
   merge in the same way. Where GitHub's copy was rewritten instead, as a rebase does,

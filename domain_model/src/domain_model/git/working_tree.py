@@ -155,6 +155,20 @@ class WorkingTree:
             target.revision_name,
         )
 
+    def reset_staged(self, target: Revision) -> None:
+        """
+        Move the checked-out branch to another commit, leaving every file as it is and
+        what the commits left behind changed staged.
+
+        :param target: The commit to move it to.
+        """
+        self.git.run(
+            GitSubcommand.RESET,
+            ResetOption.QUIET,
+            ResetOption.SOFT,
+            target.revision_name,
+        )
+
 
 # %% a merge
 

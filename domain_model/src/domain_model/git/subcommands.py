@@ -69,6 +69,11 @@ class GitSubcommand(StrEnum):
     Lists a remote's references.
     """
 
+    COUNT_OBJECTS = "count-objects"
+    """
+    Counts the objects stored and their size.
+    """
+
     CAT_FILE = "cat-file"
     """
     Prints objects.

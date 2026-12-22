@@ -49,12 +49,15 @@ from github_workflow.exceptions import (
     DetachedHeadError,
     DraftUnfinishedError,
     ForeignPullRequestError,
+    MergeCommitUndoError,
     MergeConflictError,
     NothingToDescribeError,
     PullRequestNotOpenError,
+    PublishedCommitUndoError,
     PushRefusedError,
     StackedBranchMergeError,
     UnbuildablePullRequestError,
+    UnfollowableCloneError,
     UnpushedCommitsError,
     UnreplaceablePullRequestError,
     UnresolvedConflictError,
@@ -275,6 +278,40 @@ class CommitWork(WorkflowStep):
             self.policy.commit_message(self.message), self.paths
         )
         return f"committed {commit.hash.abbreviated} on {branch}"
+
+
+@dataclass(frozen=True)
+class CommitUndoing(WorkflowStep):
+    """
+    The work branch's last commit undone while no other branch has it, what it changed
+    left staged and every file as it is.
+
+    :raises MergeInProgressError: If a merge is in progress.
+    :raises PublishedCommitUndoError: If another branch, GitHub's copy among them, has
+        the commit.
+    :raises MergeCommitUndoError: If the commit is a merge.
+    """
+
+    policy: WritePolicy
+    """
+    The checkout and its work branch.
+    """
+
+    def run(self) -> str:
+        branch = self.policy.work_branch()
+        self.policy.refuse_while_merging(branch)
+        checkout = self.policy.checkout
+        last = checkout.working_tree.head()
+        if not LocalBranch(checkout.git, branch).unpublished_commit_count():
+            raise PublishedCommitUndoError(branch, last.hash)
+        parents = last.parents()
+        if len(parents) > 1:
+            raise MergeCommitUndoError(branch, last.hash)
+        checkout.working_tree.reset_staged(parents[0])
+        return (
+            f"undid {last.hash.abbreviated} on {branch}; what it changed is still "
+            f"staged"
+        )
 
 
 @dataclass(frozen=True)
@@ -1031,6 +1068,53 @@ class BranchSync(WorkflowStep):
             return True
         owner = self.policy.remote.repository.owner
         return bool(self.pull_requests.fork_branch_pull_requests(owner, branch.name))
+
+
+@dataclass(frozen=True)
+class CloneSync(WorkflowStep):
+    """
+    The branch checked out in a clone of another repository fast-forwarded to the
+    remote's branch it tracks; nothing is ever merged, moved back or pushed.
+
+    :raises NotACheckoutError: If the directory is in no git checkout.
+    :raises UnfollowableCloneError: If it holds changes, its branch tracks none on a
+        remote, or each has commits the other lacks.
+    :raises GitCommandFailed: If the remote cannot be reached.
+    """
+
+    clone: Path
+    """
+    A directory inside the clone.
+    """
+
+    def run(self) -> str:
+        checkout = ProjectCheckout.from_directory(self.clone)
+        tree = checkout.working_tree
+        branch = tree.checked_out_branch()
+        if branch is None:
+            raise UnfollowableCloneError(checkout.root, "no branch is checked out")
+        if tree.has_uncommitted_changes():
+            raise UnfollowableCloneError(checkout.root, "it holds uncommitted changes")
+        tracked = RemoteBranch.from_tracking_settings(branch)
+        if tracked is None:
+            raise UnfollowableCloneError(
+                checkout.root, f"{branch.name} tracks no branch of a remote"
+            )
+        tracked.fetch().raise_if_failed()
+        latest = tracked.tracking_branch.commit()
+        head = tree.head()
+        described = f"{branch.name} in {checkout.root}"
+        if latest.is_contained_in(head):
+            return f"{described} has everything {tracked.remote.name} has"
+        if not head.is_contained_in(latest):
+            raise UnfollowableCloneError(
+                checkout.root,
+                f"{branch.name} has commits {tracked.remote.name}'s lacks, and lacks "
+                f"some of its",
+            )
+        behind = CountedThing.COMMIT.quantify(latest.commits_ahead(head))
+        tree.fast_forward(latest).raise_if_failed()
+        return f"{described} fast-forwarded by {behind} to {tracked.remote.name}'s"
 
 
 # %% taking in the default branch

@@ -97,3 +97,4 @@ git reflog -12 feature
 S=/tmp/out; timeout 600 jupyter-book build doc --path-output $S/rootdoc > $S/r.log 2>&1; git status --short doc/
 timeout -s KILL 600 jupyter-book build --path-output $S; git status
 sudo -u someone make build OUT=$S; git status
+git count-objects -vH | grep size-pack

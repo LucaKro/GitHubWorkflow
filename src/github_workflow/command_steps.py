@@ -70,6 +70,7 @@ from github_workflow.label_events import (
 from github_workflow.markers import WorkflowMarker
 from github_workflow.notes.saving import NotesSave
 from github_workflow.own_pull_request import (
+    FailedJobsRerun,
     PullRequestLabelling,
     ReviewAddressing,
     ReviewReply,
@@ -109,6 +110,8 @@ from github_workflow.work import (
     BranchStart,
     BranchSwitch,
     BranchSync,
+    CloneSync,
+    CommitUndoing,
     CommitWork,
     DescribedDraftOpening,
     DescribedRewrite,
@@ -429,6 +432,20 @@ class CommitStep(CommandStep):
 
 
 @dataclass(frozen=True)
+class UncommitStep(CommandStep):
+    """
+    Builds the step ``uncommit`` asks for.
+    """
+
+    @classproperty
+    def command(cls) -> RunnableCommand:
+        return RunnableCommand.UNCOMMIT
+
+    def step(self) -> WorkflowStep:
+        return CommitUndoing(self.session.policy)
+
+
+@dataclass(frozen=True)
 class PushStep(FreshenedCommandStep):
     """
     Builds the step ``push`` asks for.
@@ -499,6 +516,8 @@ class SyncStep(CommandStep):
             return ForkMainSync(session.policy, session.github)
         if arguments.base:
             return BaseMerge(session.policy, session.github, session.placement)
+        if arguments.clone is not None:
+            return CloneSync(arguments.clone)
         if arguments.github:
             return GitHubCopyMerge(session.policy)
         if arguments.on is not None:
@@ -635,6 +654,22 @@ class LabelStep(CommandStep):
             self.session.github,
             tuple(self.arguments.add or ()),
             tuple(self.arguments.remove or ()),
+        )
+
+
+@dataclass(frozen=True)
+class ChecksRerunStep(CommandStep):
+    """
+    Builds the step ``checks rerun`` asks for.
+    """
+
+    @classproperty
+    def command(cls) -> RunnableCommand:
+        return RunnableCommand.CHECKS_RERUN
+
+    def step(self) -> WorkflowStep:
+        return FailedJobsRerun(
+            self.session.work_branch_pull_request, self.session.github
         )
 
 

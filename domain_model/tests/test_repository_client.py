@@ -24,6 +24,7 @@ from domain_model.github.repository_client import GitHubRepository
 from domain_model.github.review_comments import ReviewLineComment
 from domain_model.github.routes import RepositoryRoute
 from domain_model.locations import IssueTemplateLocation
+from domain_model.github.rest_models import WorkflowRun
 from domain_model.github.vocabulary import (
     ClosingKeyword,
     IssueEventType,
@@ -173,6 +174,17 @@ def test_a_branch_s_runs_are_read_newest_first():
         )
         for entry in recorded[RestJSONKey.WORKFLOW_RUNS]
     ]
+
+
+def test_a_run_s_failed_jobs_are_run_again():
+    recorded = json.loads(DatasetLocation.WORKFLOW_RUNS.read_text())
+    run = WorkflowRun.from_json(recorded[RestJSONKey.WORKFLOW_RUNS][0])
+    path = f"/{ROUTE.failed_jobs_rerun(run.identifier)}"
+
+    with ReplayedApi({("POST", path): answer(HTTPStatus.CREATED, {})}) as api:
+        client(api).rerun_failed_jobs(run)
+
+    assert [(sent.method, sent.path) for sent in api.sent] == [("POST", path)]
 
 
 def test_a_pull_request_is_opened_from_a_fork_s_branch_ready_for_review():
