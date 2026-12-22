@@ -45,6 +45,11 @@ class WorkflowCommand(StrEnum):
     Commit named files on the work branch.
     """
 
+    UNCOMMIT = "uncommit"
+    """
+    Undo the work branch's last commit while no other branch has it.
+    """
+
     PUSH = "push"
     """
     Push the work branch to the owner's remote.
@@ -126,6 +131,11 @@ class WorkflowCommand(StrEnum):
     LABEL = "label"
     """
     Add labels of the repository's to the work branch's pull request, or remove them.
+    """
+
+    CHECKS = "checks"
+    """
+    Run the failed checks of the work branch's pull request again.
     """
 
     REVIEW = "review"
@@ -269,6 +279,17 @@ class IssueSubcommand(StrEnum):
     """
     Open an issue of the owner's fork on the repository it was forked from, and close
     it on the fork.
+    """
+
+
+class ChecksSubcommand(StrEnum):
+    """
+    What ``checks`` does.
+    """
+
+    RERUN = "rerun"
+    """
+    Run the failed jobs again.
     """
 
 
@@ -496,6 +517,11 @@ class CommandOption(StrEnum):
     BASE = "--base"
     """
     Sync by merging the default branch into the work branch instead.
+    """
+
+    CLONE = "--clone"
+    """
+    Sync a clone of another repository instead.
     """
 
     GITHUB = "--github"
@@ -1156,6 +1182,15 @@ class RunnableCommand(CommandSpecification, Enum):
     ``commit``.
     """
 
+    UNCOMMIT = (
+        (WorkflowCommand.UNCOMMIT,),
+        "undo the last commit, not pushed yet, keeping its changes staged",
+        SessionRuns(),
+    )
+    """
+    ``uncommit``.
+    """
+
     PUSH = ((WorkflowCommand.PUSH,), "push the work branch", SessionRuns())
     """
     ``push``.
@@ -1221,6 +1256,14 @@ class RunnableCommand(CommandSpecification, Enum):
                 "instead, merge the branch of this open pull request into the work "
                 "branch, to build on it",
                 int,
+                alternative=True,
+            ),
+            CommandArgument(
+                CommandOption.CLONE,
+                "directory",
+                "instead, fast-forward the branch checked out in this clone of another "
+                "repository, holding no changes, to its remote's",
+                Path,
                 alternative=True,
             ),
             CommandArgument(
@@ -1619,6 +1662,15 @@ class RunnableCommand(CommandSpecification, Enum):
     )
     """
     ``label``.
+    """
+
+    CHECKS_RERUN = (
+        (WorkflowCommand.CHECKS, ChecksSubcommand.RERUN),
+        "run the failed Actions jobs of the work branch's own pull request again",
+        SessionRuns(),
+    )
+    """
+    ``checks rerun``.
     """
 
     REVIEW_LIST = (

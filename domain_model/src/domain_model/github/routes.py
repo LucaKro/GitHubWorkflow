@@ -234,6 +234,11 @@ class RepositoryRoute:
         :return: Its workflow runs, newest first."""
         return f"{self.root}/actions/runs?{urlencode({QueryParameter.BRANCH: branch})}"
 
+    def failed_jobs_rerun(self, run: int) -> str:
+        """:param run: The identifier of a workflow run.
+        :return: Where its failed jobs are run again."""
+        return f"{self.root}/actions/runs/{run}/rerun-failed-jobs"
+
     @property
     def stacks(self) -> str:
         """:return: The repository's native stacks of pull requests."""

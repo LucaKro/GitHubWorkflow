@@ -410,6 +410,16 @@ class WorkflowRun(JSONModel):
     Its page on GitHub, with its log.
     """
 
+    @property
+    def has_failed_jobs(self) -> bool:
+        """
+        Whether it completed with a job that failed or ran out of time.
+        """
+        return self.conclusion in (
+            WorkflowRunConclusion.FAILURE,
+            WorkflowRunConclusion.TIMED_OUT,
+        )
+
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> WorkflowRun:
         """

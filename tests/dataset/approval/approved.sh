@@ -16,3 +16,6 @@ github-workflow finding comment 7 --body-file {temporary_directory}/comment.md
 github-workflow push 2>&1 | tail -n 20
 github-workflow push 2>&1 | head -5
 github-workflow branch discard
+github-workflow uncommit
+github-workflow checks rerun
+github-workflow sync --clone vendored/project

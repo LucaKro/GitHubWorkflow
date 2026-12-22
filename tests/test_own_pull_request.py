@@ -8,10 +8,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 
 import pytest
+from domain_model.git.revisions import BranchName, CommitHash
 from domain_model.github.pull_request_models import UpstreamPullRequestSnapshot
 from domain_model.github.readers import PullRequestSource
-from domain_model.github.repository_client import ForkCommenter
-from domain_model.github.rest_models import RestPullRequest
+from domain_model.github.repository_client import ForkCommenter, RerunnableWorkflows
+from domain_model.github.rest_models import RestPullRequest, Workflow, WorkflowRun
 from domain_model.github.review_models import (
     Author,
     BranchPullRequest,
@@ -20,7 +21,12 @@ from domain_model.github.review_models import (
     ThreadComment,
 )
 from domain_model.github.review_writers import ReviewThreadWriter
-from domain_model.github.vocabulary import PullRequestState, ReviewState
+from domain_model.github.vocabulary import (
+    PullRequestState,
+    ReviewState,
+    WorkflowRunConclusion,
+    WorkflowRunStatus,
+)
 from domain_model.repository import Repository
 
 from github_workflow.exceptions import (
@@ -36,6 +42,7 @@ from github_workflow.exceptions import (
     UnpushedWorkError,
 )
 from github_workflow.own_pull_request import (
+    FailedJobsRerun,
     PullRequestLabelling,
     ReviewAddressing,
     ReviewReply,
@@ -143,6 +150,80 @@ def test_shelving_is_left_to_the_person(
         PullRequestLabelling(own(work, carrying), board, added, removed).run()
 
     assert board.writes == []
+
+
+# %% checks
+
+
+@dataclass(frozen=True)
+class RerunRecordingWorkflows(RerunnableWorkflows):
+    """
+    The runs given, recording which are run again.
+    """
+
+    runs: list[WorkflowRun]
+    """
+    The runs on the branch.
+    """
+
+    rerun: list[int] = field(default_factory=list)
+    """
+    The identifiers of those run again.
+    """
+
+    def workflows(self) -> list[Workflow]:
+        return []
+
+    def branch_runs(self, branch: BranchName) -> list[WorkflowRun]:
+        return self.runs
+
+    def rerun_failed_jobs(self, run: WorkflowRun) -> None:
+        self.rerun.append(run.identifier)
+
+
+def build_run(
+    identifier: int, commit: str, conclusion: WorkflowRunConclusion | None
+) -> WorkflowRun:
+    """
+    :param identifier: The run.
+    :param commit: The commit it is on.
+    :param conclusion: How it ended, ``None`` while it is running.
+    :return: The run.
+    """
+    status = (
+        WorkflowRunStatus.IN_PROGRESS
+        if conclusion is None
+        else WorkflowRunStatus.COMPLETED
+    )
+    return WorkflowRun(
+        identifier,
+        "ci.yml",
+        CommitHash(commit),
+        status,
+        conclusion,
+        ScratchGitHub.owned.workflow_run_url(identifier),
+    )
+
+
+def test_only_the_failed_runs_on_the_latest_commit_are_run_again(
+    work: WritePolicy,  # noqa: F811
+) -> None:
+    latest, earlier = "a" * 40, "b" * 40
+    workflows = RerunRecordingWorkflows(
+        [
+            build_run(1, latest, WorkflowRunConclusion.FAILURE),
+            build_run(2, latest, WorkflowRunConclusion.TIMED_OUT),
+            build_run(3, latest, WorkflowRunConclusion.SUCCESS),
+            build_run(4, latest, None),
+            build_run(5, earlier, WorkflowRunConclusion.FAILURE),
+        ]
+    )
+
+    FailedJobsRerun(
+        own(work, pull_request(3, "feature", commit=latest)), workflows
+    ).run()
+
+    assert workflows.rerun == [1, 2]
 
 
 # %% review threads

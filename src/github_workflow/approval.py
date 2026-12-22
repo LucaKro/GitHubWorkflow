@@ -150,7 +150,8 @@ class SessionCommandApproval:
     @classproperty
     def path_options(cls) -> tuple[CommandOption, ...]:
         """
-        The options of workflow commands naming a file the command reads or runs.
+        The options of workflow commands naming a file or directory the command
+        reads, runs or changes.
         """
         return (
             CommandOption.BODY_FILE,
@@ -158,6 +159,7 @@ class SessionCommandApproval:
             CommandOption.COMMENTS_FILE,
             CommandOption.TEST,
             CommandOption.PYTHON,
+            CommandOption.CLONE,
         )
 
     def directory_reached(self, changes: list[SimpleCommand]) -> Path | None:

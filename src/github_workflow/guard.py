@@ -332,7 +332,8 @@ class BranchStartAlternative(WorkflowAlternative):
 @dataclass(frozen=True)
 class SyncAlternative(WorkflowAlternative):
     """
-    Taking in GitHub's copy of the branch, with ``sync``.
+    Taking in GitHub's copy of the branch, with ``sync``, or ``sync --clone`` in a clone
+    of another repository.
     """
 
     @classproperty
@@ -340,7 +341,11 @@ class SyncAlternative(WorkflowAlternative):
         return (GitWrite.PULL,)
 
     def command_line(self) -> str:
-        return RunnableCommand.SYNC.usage()
+        clone = RunnableCommand.SYNC.usage(CommandOption.CLONE)
+        return (
+            f"{RunnableCommand.SYNC.usage()}`, or for a clone of another repository "
+            f"`{clone}"
+        )
 
 
 @dataclass(frozen=True)

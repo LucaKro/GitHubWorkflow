@@ -33,6 +33,7 @@ from domain_model.git.revisions import (
     BranchTip,
     Commit,
     CommitHash,
+    LocalBranch,
     Revision,
 )
 from domain_model.git.subcommands import GitSubcommand
@@ -245,6 +246,22 @@ class UnconfiguredRemote(Remote):
 # %% a branch on a remote
 
 
+class TrackingSetting(StrEnum):
+    """
+    The settings of a local branch naming the remote's branch it tracks.
+    """
+
+    REMOTE = "remote"
+    """
+    The remote's name, ``.`` for the checkout itself.
+    """
+
+    REFERENCE = "merge"
+    """
+    The branch's full reference on the remote.
+    """
+
+
 @dataclass(frozen=True)
 class RepositoryBranch:
     """
@@ -327,6 +344,29 @@ class RemoteBranch:
     """
     The branch's name on the remote.
     """
+
+    @classmethod
+    def from_tracking_settings(cls, branch: LocalBranch) -> RemoteBranch | None:
+        """
+        :param branch: A branch of a checkout.
+        :return: The remote's branch it is set to track, ``None`` when it tracks none,
+            or one of the checkout's own.
+        """
+        remote_name = branch.read_setting(TrackingSetting.REMOTE)
+        reference = branch.read_setting(TrackingSetting.REFERENCE)
+        remote = next(
+            (
+                configured
+                for configured in Remote.read_configured(branch.git)
+                if configured.name == remote_name
+            ),
+            None,
+        )
+        if remote is None or reference is None:
+            return None
+        return remote.branch(
+            BranchName(reference.removeprefix(ReferenceNamespace.BRANCHES))
+        )
 
     @property
     def reference(self) -> str:

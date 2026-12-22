@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from domain_model.exceptions import DataclassException
-from domain_model.git.revisions import BranchName
+from domain_model.git.revisions import BranchName, CommitHash
 
 from github_workflow.command_line import CommandOption, RunnableCommand
 from github_workflow.report_lines import CountedThing
@@ -771,6 +771,82 @@ class UndiscardableBranchError(DataclassException, ValueError):
 
     def suggest_correction(self) -> str:
         return "Name the work branch to discard."
+
+
+@dataclass
+class PublishedCommitUndoError(DataclassException, ValueError):
+    """
+    Raised when the last commit is to be undone although another branch has it.
+    """
+
+    branch: BranchName
+    """
+    The work branch.
+    """
+
+    commit: CommitHash
+    """
+    Its last commit.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"{self.branch}'s last commit {self.commit.abbreviated} is pushed or on "
+            f"another branch, so it is not undone"
+        )
+
+    def suggest_correction(self) -> str:
+        return "Take back what it changed in a new commit."
+
+
+@dataclass
+class MergeCommitUndoError(DataclassException, ValueError):
+    """
+    Raised when the last commit is to be undone although it is a merge, whose undoing
+    would leave everything merged staged as the branch's own changes.
+    """
+
+    branch: BranchName
+    """
+    The work branch.
+    """
+
+    commit: CommitHash
+    """
+    The merge.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"{self.branch}'s last commit {self.commit.abbreviated} is a merge, so it "
+            f"is not undone"
+        )
+
+    def suggest_correction(self) -> str:
+        return "Keep the merge, or ask the person to undo it."
+
+
+@dataclass
+class UnfollowableCloneError(DataclassException, ValueError):
+    """
+    Raised when a clone cannot be fast-forwarded to its remote.
+    """
+
+    clone: Path
+    """
+    The clone.
+    """
+
+    reason: str
+    """
+    Why it cannot.
+    """
+
+    def error_message(self) -> str:
+        return f"{self.clone} is left as it is: {self.reason}"
+
+    def suggest_correction(self) -> str:
+        return "Ask the person what to do with the clone."
 
 
 @dataclass
