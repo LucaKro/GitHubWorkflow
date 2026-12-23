@@ -281,6 +281,11 @@ class ProofFile(PathEnumeration):
     The default branch's files, with the finding's test written among them.
     """
 
+    EMPTY_DIRECTORY = Path("empty")
+    """
+    A directory holding nothing, for an interpreter to run in without finding packages.
+    """
+
     REPORT = Path("report.xml")
     """
     pytest's JUnit XML report on the test.
