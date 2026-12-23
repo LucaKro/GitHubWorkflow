@@ -158,6 +158,9 @@ them:
   of its own, under the tests' directory, that the default branch lacks.
 - The test imports the default branch's packages, a uv workspace's members' included,
   ahead of any the interpreter has installed from the working checkout.
+- A compiled extension git does not track, such as one built in place, is taken from the
+  interpreter's installation when that was built from the same sources. Otherwise it is
+  left out, and a test broken by that says which package to build first.
 - The code runs the test and decides whether it proves the finding; the agent's word
   is not taken for it. A proof counts only when posted by me or by the account the
   workflow writes as, and only with its test inside the repository; no text a session

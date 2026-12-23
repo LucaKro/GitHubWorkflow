@@ -10,12 +10,13 @@ import re
 import tempfile
 from abc import ABC, abstractmethod
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum, StrEnum, auto
 from pathlib import Path
 from typing import Any
 
 from domain_model.class_property import classproperty
+from domain_model.compiled_extensions import ExtensionSupply
 from domain_model.git.remotes import RemoteBranch
 from domain_model.git.revisions import BranchName, BranchTip, CommitHash
 from domain_model.github.issue_models import IssueComment
@@ -259,7 +260,8 @@ class BranchProofRunner(ProofRunner):
         """
         Overrides :meth:`ProofRunner.attempt`: the branch is fetched from GitHub
         first, and its packages are imported from its commit rather than from
-        wherever the interpreter installed them.
+        wherever the interpreter installed them, but for the compiled extensions git
+        does not track, taken from there when built from the same sources.
 
         :raises GitCommandFailed: If the branch cannot be fetched.
         """
@@ -271,6 +273,9 @@ class BranchProofRunner(ProofRunner):
             commit.export_files(files)
             (files / test.path).parent.mkdir(parents=True, exist_ok=True)
             (files / test.path).write_text(test.source)
+            scratch = Path(directory) / ProofFile.EMPTY_DIRECTORY
+            scratch.mkdir()
+            left_out = ExtensionSupply(self.python, files).supply(scratch)
             result = PytestRun(
                 self.python,
                 files,
@@ -278,9 +283,21 @@ class BranchProofRunner(ProofRunner):
                 Path(directory) / ProofFile.REPORT,
                 PackageDirectories(files).search_path(),
             ).run()
-            if result.report is None:
-                return ProofAttempt(test, tip, ProofOutcome.BROKEN, result.summary)
-            return ProofAttempt.from_report(result.report, test, tip)
+        attempt = (
+            ProofAttempt(test, tip, ProofOutcome.BROKEN, result.summary)
+            if result.report is None
+            else ProofAttempt.from_report(result.report, test, tip)
+        )
+        if attempt.outcome is not ProofOutcome.BROKEN or not left_out:
+            return attempt
+        return replace(
+            attempt,
+            message=(
+                f"{attempt.message} (the compiled extensions of {', '.join(left_out)} "
+                f"are left out: {self.python} has them built from other sources than "
+                f"{self.branch.name}'s; build them from that branch first)"
+            ),
+        )
 
 
 # %% the proof posted on the issue

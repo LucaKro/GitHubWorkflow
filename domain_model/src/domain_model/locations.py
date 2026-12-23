@@ -66,6 +66,11 @@ class PackageLocation(PathEnumeration):
     The GraphQL documents the readers send.
     """
 
+    PACKAGE_LOCATING_SCRIPT = DIRECTORY / "interpreter_scripts" / "locate_packages.py"
+    """
+    What an interpreter runs to say where it has packages installed.
+    """
+
 
 # %% git's state
 
@@ -159,6 +164,11 @@ class PythonProjectFile(PathEnumeration):
     SOURCE_DIRECTORY = Path("src")
     """
     Where a project laid out with a source directory keeps its packages.
+    """
+
+    PACKAGE_MARKER = Path("__init__.py")
+    """
+    The module making a directory a package, relative to it.
     """
 
     VIRTUAL_ENVIRONMENT_SETTINGS = Path("pyvenv.cfg")
